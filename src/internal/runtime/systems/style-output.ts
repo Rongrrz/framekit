@@ -42,17 +42,15 @@ export type StyleProperty =
 /** Typed CSS output returned by style and layout resolvers. */
 export type Styles = Readonly<Partial<Record<StyleProperty, string>>>;
 
-type Composition = 'comma-separated' | 'space-separated';
-
-const compositionByProperty = new Map<StyleProperty, Composition>([
-  ['background-image', 'comma-separated'],
-  ['box-shadow', 'comma-separated'],
-  ['filter', 'space-separated'],
-  ['transform', 'space-separated'],
+const separatorByProperty = new Map<StyleProperty, string>([
+  ['background-image', ', '],
+  ['box-shadow', ', '],
+  ['filter', ' '],
+  ['transform', ' '],
 ]);
 
 /** Combines modifier output according to the CSS grammar of each composable property. */
-export function composeStyles(...sources: readonly Styles[]): Styles {
+export function composeStyles(sources: readonly Styles[]): Styles {
   const composed: Partial<Record<StyleProperty, string>> = {};
 
   for (const source of sources) {
@@ -64,25 +62,11 @@ export function composeStyles(...sources: readonly Styles[]): Styles {
       }
 
       const previousValue = composed[property];
-      const separator = resolveSeparator(property);
+      const separator = separatorByProperty.get(property);
       composed[property] =
         previousValue && value && separator ? `${previousValue}${separator}${value}` : value;
     }
   }
 
   return composed;
-}
-
-function resolveSeparator(property: StyleProperty): string | undefined {
-  const composition = compositionByProperty.get(property);
-
-  if (composition === 'comma-separated') {
-    return ', ';
-  }
-
-  if (composition === 'space-separated') {
-    return ' ';
-  }
-
-  return undefined;
 }

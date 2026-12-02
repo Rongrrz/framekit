@@ -10,14 +10,12 @@ export const children = (node: Instance): readonly Instance[] => [
   ...getChildren(getActiveNodeState(node)),
 ];
 
-/** Returns every descendant in depth-first hierarchy order. */
-export const descendants = (node: Instance): readonly Instance[] => {
-  const descendantNodes: Instance[] = [];
-  const pending = [...getChildren(getActiveNodeState(node))].reverse();
+function* walkDescendants(children: readonly Instance[]): Generator<Instance> {
+  const pending = [...children].reverse();
 
   while (pending.length > 0) {
     const descendant = pending.pop()!;
-    descendantNodes.push(descendant);
+    yield descendant;
 
     const descendantChildren = getChildren(getNodeState(descendant));
 
@@ -25,9 +23,12 @@ export const descendants = (node: Instance): readonly Instance[] => {
       pending.push(descendantChildren[index]!);
     }
   }
+}
 
-  return descendantNodes;
-};
+/** Returns every descendant in depth-first hierarchy order. */
+export const descendants = (node: Instance): readonly Instance[] => [
+  ...walkDescendants(getChildren(getActiveNodeState(node))),
+];
 
 /** Finds the first child with a matching name, optionally searching all descendants. */
 export const findFirstChild = (
@@ -35,15 +36,21 @@ export const findFirstChild = (
   name: string,
   recursive = false,
 ): Instance | undefined => {
-  const matchingChild = getChildren(getActiveNodeState(node)).find(
-    (child) => getNodeState(child).properties.Name === name,
-  );
+  const directChildren = getChildren(getActiveNodeState(node));
+  const matches = (child: Instance): boolean => getNodeState(child).properties.Name === name;
+  const matchingChild = directChildren.find(matches);
 
   if (matchingChild || !recursive) {
     return matchingChild;
   }
 
-  return descendants(node).find((child) => getNodeState(child).properties.Name === name);
+  for (const descendant of walkDescendants(directChildren)) {
+    if (matches(descendant)) {
+      return descendant;
+    }
+  }
+
+  return undefined;
 };
 
 /** Returns the dot-separated hierarchy path from the root to this node. */

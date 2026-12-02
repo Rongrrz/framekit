@@ -16,6 +16,11 @@ type PropertyCommit<Properties extends InstanceProperties> = Readonly<{
   changedProperties: ReadonlySet<keyof Properties>;
 }>;
 
+type PreparedPropertyPatch<Properties extends InstanceProperties> = Pick<
+  PropertyCommit<Properties>,
+  'nextProperties' | 'changedProperties'
+>;
+
 /**
  * All property writes, including animations and browser input, enter here.
  * Validate and render before notifying observers; a failed render restores the previous state.
@@ -123,19 +128,24 @@ function preparePropertyPatch<Properties extends InstanceProperties>(
   state: NodeState<Properties>,
   patch: Partial<Properties>,
   requestedProperties: readonly (keyof Properties)[] = Object.keys(patch) as (keyof Properties)[],
-): Properties {
-  validatePropertyPatch(state.properties, patch, requestedProperties);
+): PreparedPropertyPatch<Properties> | undefined {
+  const current = state.properties;
+  validatePropertyPatch(current, patch, requestedProperties);
 
-  const nextProperties = requestedProperties.every((property) =>
-    Object.is(state.properties[property], patch[property]),
-  )
-    ? state.properties
-    : { ...state.properties, ...patch };
+  let changedProperties: Set<keyof Properties> | undefined;
+
+  for (const property of requestedProperties) {
+    if (!Object.is(current[property], patch[property])) {
+      (changedProperties ??= new Set()).add(property);
+    }
+  }
+
+  const nextProperties = changedProperties ? { ...current, ...patch } : current;
 
   state.validateProperties?.(nextProperties, requestedProperties);
   validateModifierRelationships(state, nextProperties);
 
-  return nextProperties;
+  return changedProperties && { nextProperties, changedProperties };
 }
 
 function getPropertyWriteEventKey(property: PropertyKey): symbol {
@@ -202,25 +212,15 @@ function commitPropertyPatch<Properties extends InstanceProperties>(
   requestedProperties: readonly (keyof Properties)[],
 ): PropertyCommit<Properties> | undefined {
   const state = getActiveNodeState(node);
-  const nextProperties = preparePropertyPatch(state, patch, requestedProperties);
-
-  const previousProperties = state.properties;
+  const prepared = preparePropertyPatch(state, patch, requestedProperties);
 
   // Validation still runs for unchanged writes; their write events can cancel animations.
-  if (nextProperties === previousProperties) {
+  if (!prepared) {
     return;
   }
 
-  const changedProperties = new Set(
-    requestedProperties.filter(
-      (property) => !Object.is(previousProperties[property], patch[property]),
-    ),
-  );
-
-  if (changedProperties.size === 0) {
-    return;
-  }
-
+  const { nextProperties, changedProperties } = prepared;
+  const previousProperties = state.properties;
   state.properties = nextProperties;
 
   try {

@@ -94,7 +94,7 @@ function renderModifierStyles(node: Instance): void {
     return;
   }
 
-  let resolvedStyles: Styles = {};
+  const sources: Styles[] = [];
 
   for (const modifier of state.modifiers.values()) {
     const modifierState = getNodeState(modifier);
@@ -103,13 +103,10 @@ function renderModifierStyles(node: Instance): void {
       continue;
     }
 
-    resolvedStyles = composeStyles(
-      resolvedStyles,
-      modifierState.resolveStyles(modifierState.properties, getModifierTarget(state)),
-    );
+    sources.push(modifierState.resolveStyles(modifierState.properties, getModifierTarget(state)));
   }
 
-  setStyleLayer((node as GuiElement).unsafeElement, 'modifier', resolvedStyles);
+  setStyleLayer((node as GuiElement).unsafeElement, 'modifier', composeStyles(sources));
 }
 
 /** Recomputes layout output and removes only declarations no longer produced by a layout. */
