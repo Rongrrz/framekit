@@ -39,7 +39,8 @@ export const bindTabs = <Key extends string | number>(
   const nodes = entries.flatMap(({ tab, panel }) => [tab, panel]);
 
   const selectedItem = (): TabItem<Key> => {
-    const selected = entries.find(({ key }) => key === options.selection.get());
+    const selectedKey = options.selection.get();
+    const selected = entries.find(({ key }) => key === selectedKey);
 
     if (!selected) {
       throw new RangeError('Tab selection must name a supplied key.');

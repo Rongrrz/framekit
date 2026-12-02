@@ -96,6 +96,14 @@ it('releases pointer capture on disable and destruction and ignores later pointe
   down();
   expect(value.get()).toBe(50);
   expect(captured).toBe(7);
+
+  thumb.unsafeElement.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 8 }));
+  thumb.unsafeElement.dispatchEvent(
+    new PointerEvent('pointermove', { pointerId: 7, clientX: 150 }),
+  );
+  expect(value.get()).toBe(75);
+  expect(captured).toBe(7);
+
   thumb.Disabled = true;
   expect(captured).toBeUndefined();
   thumb.Disabled = false;

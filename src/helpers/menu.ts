@@ -5,7 +5,7 @@ import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
 import type { Vector2 } from '#values/vector2.js';
 
-import { createTypeahead, isTextEntry } from './composite-keyboard.js';
+import { canHandleCompositeKey, createTypeahead } from './composite-keyboard.js';
 
 let nextMenuId = 0;
 
@@ -40,7 +40,7 @@ export const bindMenu = (
 
   installFrameKitStyles({ ownerDocument: element.ownerDocument });
 
-  const typeahead = createTypeahead();
+  const typeahead = createTypeahead((item: GuiElement) => item.unsafeElement.textContent ?? '');
 
   const restoreTrigger = preserveAttributes(trigger.unsafeElement, [
     'aria-haspopup',
@@ -164,14 +164,7 @@ export const bindMenu = (
       }
     }),
     menu.on('keydown', (event) => {
-      if (
-        event.defaultPrevented ||
-        isTextEntry(event.target) ||
-        event.isComposing ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey
-      ) {
+      if (!canHandleCompositeKey(event)) {
         return;
       }
 
@@ -213,11 +206,7 @@ export const bindMenu = (
       } else if (event.key === 'End') {
         next = controls.length - 1;
       } else {
-        next = typeahead(
-          controls.map((item) => item.unsafeElement.textContent ?? ''),
-          index,
-          event,
-        );
+        next = typeahead(controls, index, event);
       }
 
       if (next !== undefined) {

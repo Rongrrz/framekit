@@ -2,6 +2,8 @@ import type { ButtonElement } from '#elements/button-events.js';
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { createRealmAbortController } from '#internal/dom/environment.js';
+import { preserveInlineStyles } from '#internal/dom/styles.js';
+import { runCleanups } from '#internal/errors.js';
 import {
   assertAllowedValue,
   assertFiniteNumber,
@@ -80,8 +82,7 @@ export const bindSlider = (
   ]);
   const originalPosition = thumb.Position;
   const originalAnchor = thumb.AnchorPoint;
-  const touchAction = trackElement.style.getPropertyValue('touch-action');
-  const touchPriority = trackElement.style.getPropertyPriority('touch-action');
+  const restoreTouchAction = preserveInlineStyles(trackElement, ['touch-action']);
   const horizontal = orientation === 'Horizontal';
   let drag: { id: number; offset: number } | undefined;
   let disposed = false;
@@ -97,25 +98,32 @@ export const bindSlider = (
     }
   };
 
+  const cancelPointer = (event: PointerEvent): void => {
+    if (drag?.id === event.pointerId) {
+      cancel();
+    }
+  };
+
   const dispose = (): void => {
     if (disposed) {
       return;
     }
 
     disposed = true;
-    cancel();
-    stops.forEach((stop) => stop());
-    restore();
-
-    if (touchAction) {
-      trackElement.style.setProperty('touch-action', touchAction, touchPriority);
-    } else {
-      trackElement.style.removeProperty('touch-action');
-    }
-
-    if (!thumb.isDestroyed()) {
-      thumb.setProperties({ Position: originalPosition, AnchorPoint: originalAnchor });
-    }
+    runCleanups(
+      [
+        cancel,
+        ...stops,
+        restore,
+        restoreTouchAction,
+        () => {
+          if (!thumb.isDestroyed()) {
+            thumb.setProperties({ Position: originalPosition, AnchorPoint: originalAnchor });
+          }
+        },
+      ],
+      'Multiple slider cleanups failed.',
+    );
   };
 
   const setValue = (value: number): void => {
@@ -180,15 +188,20 @@ export const bindSlider = (
       event.preventDefault();
       thumb.focus({ preventScroll: true });
       thumb.setPointerCapture(event.pointerId);
-      const bounds = element.getBoundingClientRect();
-      const offset = !element.contains(target)
-        ? 0
-        : horizontal
+
+      const grabbedThumb = element.contains(target);
+      let offset = 0;
+
+      if (grabbedThumb) {
+        const bounds = element.getBoundingClientRect();
+        offset = horizontal
           ? event.clientX - (bounds.left + bounds.width / 2)
           : event.clientY - (bounds.top + bounds.height / 2);
+      }
+
       drag = { id: event.pointerId, offset };
 
-      if (!element.contains(target)) {
+      if (!grabbedThumb) {
         movePointer(event);
       }
     }),
@@ -203,8 +216,8 @@ export const bindSlider = (
         cancel();
       }
     }),
-    thumb.on('pointercancel', cancel),
-    thumb.on('lostpointercapture', cancel),
+    thumb.on('pointercancel', cancelPointer),
+    thumb.on('lostpointercapture', cancelPointer),
     thumb.on('keydown', (event) => {
       if (
         event.defaultPrevented ||

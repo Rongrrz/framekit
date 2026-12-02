@@ -3,7 +3,7 @@ import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
 
-import { createTypeahead, isTextEntry } from './composite-keyboard.js';
+import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
 import { watchOwnedValue } from './owned-value.js';
 
 /** One visible row in a depth-first tree. Collapsed descendants are omitted by the caller. */
@@ -45,7 +45,9 @@ export const bindTreeView = (
   ];
 
   const originals = new Map<GuiElement, () => void>();
-  const typeahead = createTypeahead();
+  const typeahead = createTypeahead((item: TreeViewItem) => item.label);
+  const itemContaining = (target: EventTarget | null): TreeViewItem | undefined =>
+    items.findLast((item) => item.node.unsafeElement.contains(target as Node));
 
   const restore = (node: GuiElement): void => {
     originals.get(node)?.();
@@ -164,7 +166,7 @@ export const bindTreeView = (
     root.on('focusin', (event) => {
       focusWithin = true;
 
-      const item = items.findLast((item) => item.node.unsafeElement.contains(event.target as Node));
+      const item = itemContaining(event.target);
 
       if (item) {
         setActive(item.node, false);
@@ -180,7 +182,7 @@ export const bindTreeView = (
         return;
       }
 
-      const item = items.findLast((item) => item.node.unsafeElement.contains(event.target as Node));
+      const item = itemContaining(event.target);
 
       if (item) {
         setActive(item.node, true);
@@ -188,14 +190,7 @@ export const bindTreeView = (
       }
     }),
     root.on('keydown', (event) => {
-      if (
-        event.defaultPrevented ||
-        isTextEntry(event.target) ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.isComposing
-      ) {
+      if (!canHandleCompositeKey(event)) {
         return;
       }
 
@@ -233,11 +228,7 @@ export const bindTreeView = (
       } else if (event.key === 'Enter' || event.key === ' ') {
         options.onSelect(item.node);
       } else {
-        next = typeahead(
-          items.map((candidate) => candidate.label),
-          index,
-          event,
-        );
+        next = typeahead(items, index, event);
 
         if (next === undefined) {
           return;

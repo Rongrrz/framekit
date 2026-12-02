@@ -2,7 +2,7 @@ import type { ScrollingFrame } from '#elements/scrolling-frame.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
 
-import { isTextEntry } from './composite-keyboard.js';
+import { canHandleCompositeKey } from './composite-keyboard.js';
 import type { VirtualListModel } from './virtual-list-model.js';
 
 /** Listbox keys share data selection even when their target view is not mounted. */
@@ -19,15 +19,7 @@ export const bindVirtualListKeyboard = <Item>(
   return viewport.on(
     'keydown',
     (event) => {
-      if (
-        event.defaultPrevented ||
-        isTextEntry(event.target) ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.isComposing ||
-        model.entries.length === 0
-      ) {
+      if (!canHandleCompositeKey(event) || model.entries.length === 0) {
         return;
       }
 

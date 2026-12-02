@@ -8,23 +8,24 @@ export const isTextEntry = (target: EventTarget | null): boolean => {
   );
 };
 
+/** Lets composed controls share the rules for claiming a navigation keystroke. */
+export const canHandleCompositeKey = (event: KeyboardEvent): boolean =>
+  !event.defaultPrevented &&
+  !event.isComposing &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !isTextEntry(event.target);
+
 /** Buffered typeahead with repeated-letter cycling and no timer resources. */
-export const createTypeahead = (): ((
-  labels: readonly string[],
-  current: number,
-  event: KeyboardEvent,
-) => number | undefined) => {
+export const createTypeahead = <Item>(
+  labelFor: (item: Item) => string,
+): ((items: readonly Item[], current: number, event: KeyboardEvent) => number | undefined) => {
   let prefix = '';
   let lastTime = 0;
 
-  return (labels, current, event) => {
-    if (
-      event.key.length !== 1 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.isComposing
-    ) {
+  return (items, current, event) => {
+    if (event.key.length !== 1) {
       return undefined;
     }
 
@@ -33,15 +34,17 @@ export const createTypeahead = (): ((
     lastTime = now;
 
     const query = [...prefix].every((letter) => letter === prefix[0]) ? prefix[0]! : prefix;
+    const matches = (item: Item): boolean =>
+      labelFor(item).trim().toLocaleLowerCase().startsWith(query);
 
-    if (query.length > 1 && labels[current]?.trim().toLocaleLowerCase().startsWith(query)) {
+    if (query.length > 1 && current >= 0 && current < items.length && matches(items[current]!)) {
       return current;
     }
 
-    for (let offset = 1; offset <= labels.length; offset += 1) {
-      const index = (current + offset) % labels.length;
+    for (let offset = 1; offset <= items.length; offset += 1) {
+      const index = (current + offset) % items.length;
 
-      if (labels[index]!.trim().toLocaleLowerCase().startsWith(query)) {
+      if (matches(items[index]!)) {
         return index;
       }
     }
