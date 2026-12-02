@@ -48,8 +48,16 @@ describe('gradients', () => {
     const frame = createFrame({ BackgroundColor3: color3FromRGB(255, 255, 255) });
 
     const gradient = createUIGradient({
-      Color: colorSequence(color3FromRGB(255, 0, 0), color3FromRGB(0, 0, 255)),
-      Transparency: numberSequence(0, 0.5),
+      Color: colorSequence(
+        color3FromRGB(255, 0, 0),
+        color3FromRGB(0, 255, 0),
+        color3FromRGB(0, 0, 255),
+      ),
+      Transparency: numberSequence(
+        { Time: 0, Value: 0 },
+        { Time: 0.25, Value: 0.125 },
+        { Time: 1, Value: 0.5 },
+      ),
       Rotation: 0,
       Offset: vector2(0.1, 0),
     });
@@ -58,6 +66,8 @@ describe('gradients', () => {
 
     expect(frame.unsafeElement.style.backgroundImage).toContain('linear-gradient(90deg');
     expect(frame.unsafeElement.style.backgroundImage).toContain('rgb(255 0 0 / 1) 10%');
+    expect(frame.unsafeElement.style.backgroundImage).toContain('rgb(128 128 0 / 0.875) 35%');
+    expect(frame.unsafeElement.style.backgroundImage).toContain('rgb(0 255 0 / 0.75) 60%');
     expect(frame.unsafeElement.style.backgroundImage).toContain('rgb(0 0 255 / 0.5) 110%');
     expect(frame.unsafeElement.style.backgroundColor).toBe('transparent');
 

@@ -13,18 +13,12 @@ import { createBaseState, registerNode, type PropertyValidator } from './registr
 export type {
   LayoutChild,
   LayoutModifier,
-  LayoutNodeState,
   LayoutStyles,
-  Modifier,
   ModifierTarget,
-  ResolveLayout,
-  ResolveStyles,
   StyleModifier,
-  StyleModifierState,
-  ValidateModifierTarget,
 } from './modifier-types.js';
 
-export type { StyleProperty, Styles } from '../systems/style-output.js';
+export type { Styles } from '../systems/style-output.js';
 
 /** Creates an element-less modifier that styles its parent. */
 export function createStyleModifier<Properties extends InstanceProperties>(

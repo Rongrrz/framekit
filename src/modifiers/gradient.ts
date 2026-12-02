@@ -1,5 +1,6 @@
 import type { GuiObjectProperties } from '#elements/gui-object.js';
 import { textGradientFillProperty, textGradientImageProperty } from '#elements/text/gradient.js';
+import type { TextStyleProperties } from '#elements/text/style.js';
 import type { InstanceProperties } from '#internal/runtime/node/instance.js';
 import {
   createStyleModifier,
@@ -28,7 +29,7 @@ import { assertVector2, vector2, type Vector2 } from '#values/vector2.js';
 /** The visual surface painted by a UIGradient. */
 export type GradientTarget = 'Background' | 'Text';
 
-/** Properties for a gradient applied to a GUI parent's background. */
+/** Properties for a gradient applied to a GUI parent's background or text. */
 export type UIGradientProperties = InstanceProperties & {
   /** Whether the gradient currently affects its parent. */
   Enabled: boolean;
@@ -44,10 +45,10 @@ export type UIGradientProperties = InstanceProperties & {
   ApplyTo: GradientTarget;
 };
 
-/** An element-less background gradient modifier. */
+/** An element-less gradient modifier. */
 export type UIGradient = StyleModifier<UIGradientProperties>;
 
-/** Creates a gradient modifier for a GUI parent's background. */
+/** Creates a gradient modifier for a GUI parent's background or text. */
 export function createUIGradient(
   initialProperties: Partial<UIGradientProperties> = {},
 ): UIGradient {
@@ -79,16 +80,15 @@ function resolveGradientStyles(
     return {};
   }
 
-  const targetColor = readTargetColor(target, properties.ApplyTo);
-  const targetTransparency = readTargetTransparency(target, properties.ApplyTo);
+  const paint = readTargetPaint(target, properties.ApplyTo);
   const times = mergeSequenceTimes(properties.Color, properties.Transparency);
   const offset = gradientOffset(properties.Offset, properties.Rotation);
   const cssAngle = properties.Rotation + 90;
 
   const stops = times.map((time) => {
-    const color = multiplyColors(targetColor, sampleColor(properties.Color, time));
+    const color = multiplyColors(paint.color, sampleColor(properties.Color, time));
     const gradientTransparency = sampleNumber(properties.Transparency, time);
-    const transparency = combineTransparency(targetTransparency, gradientTransparency);
+    const transparency = combineTransparency(paint.transparency, gradientTransparency);
 
     return `${color3ToCss(color, transparency)} ${formatPercentage(time + offset)}`;
   });
@@ -159,13 +159,25 @@ function surroundingKeypoints<Keypoint extends { Time: number }>(
   sequence: readonly Keypoint[],
   time: number,
 ): readonly [Keypoint, Keypoint] {
-  const endIndex = sequence.findIndex((keypoint) => keypoint.Time >= time);
-
-  if (endIndex <= 0) {
+  if (time === 0) {
     return [sequence[0]!, sequence[0]!];
   }
 
-  return [sequence[endIndex - 1]!, sequence[endIndex]!];
+  // Stops come from validated sequences, so each sample time is within 0 through 1.
+  let left = 1;
+  let right = sequence.length - 1;
+
+  while (left < right) {
+    const middle = Math.floor((left + right) / 2);
+
+    if (sequence[middle]!.Time < time) {
+      left = middle + 1;
+    } else {
+      right = middle;
+    }
+  }
+
+  return [sequence[left - 1]!, sequence[left]!];
 }
 
 function interpolationAlpha(start: number, end: number, time: number): number {
@@ -182,30 +194,25 @@ function gradientOffset(offset: Vector2, rotation: number): number {
   return offset.X * Math.cos(radians) + offset.Y * Math.sin(radians);
 }
 
-function readTargetColor(target: ModifierTarget, surface: GradientTarget): Color3 {
+function readTargetPaint(
+  target: ModifierTarget,
+  surface: GradientTarget,
+): Readonly<{ color: Color3; transparency: number }> {
   if (surface === 'Text' && target.capabilities.displayText) {
-    return (target.properties as unknown as Readonly<{ TextColor3: Color3 }>).TextColor3;
+    const properties = target.properties as Readonly<
+      InstanceProperties & Pick<TextStyleProperties, 'TextColor3' | 'TextTransparency'>
+    >;
+
+    return { color: properties.TextColor3, transparency: properties.TextTransparency };
   }
 
   if (surface === 'Background' && target.capabilities.guiObject) {
-    return (target.properties as Readonly<GuiObjectProperties>).BackgroundColor3;
+    const properties = target.properties as Readonly<GuiObjectProperties>;
+
+    return { color: properties.BackgroundColor3, transparency: properties.BackgroundTransparency };
   }
 
-  return color3FromRGB(255, 255, 255);
-}
-
-function readTargetTransparency(target: ModifierTarget, surface: GradientTarget): number {
-  if (surface === 'Text' && target.capabilities.displayText) {
-    const properties = target.properties as unknown as Readonly<{ TextTransparency: number }>;
-
-    return properties.TextTransparency;
-  }
-
-  if (surface === 'Background' && target.capabilities.guiObject) {
-    return (target.properties as Readonly<GuiObjectProperties>).BackgroundTransparency;
-  }
-
-  return 0;
+  return { color: color3FromRGB(255, 255, 255), transparency: 0 };
 }
 
 function multiplyColors(first: Color3, second: Color3): Color3 {

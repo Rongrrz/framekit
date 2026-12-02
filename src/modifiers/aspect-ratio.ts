@@ -57,28 +57,22 @@ function resolveAspectRatio(
   properties: Readonly<UIAspectRatioConstraintProperties>,
   target: ModifierTarget,
 ): Styles {
-  const styles: Record<string, string> = { 'aspect-ratio': `${properties.AspectRatio} / 1` };
+  const ratio = `${properties.AspectRatio} / 1`;
+  let width = '100%';
+  let height = '100%';
 
-  if (properties.AspectType === 'ScaleWithParentSize') {
-    return {
-      ...styles,
-      'max-width': '100%',
-      'max-height': '100%',
-      width: properties.DominantAxis === 'Width' ? '100%' : 'auto',
-      height: properties.DominantAxis === 'Height' ? '100%' : 'auto',
-    };
+  if (properties.AspectType === 'FitWithinMaxSize') {
+    if (!target.capabilities.guiObject) {
+      return { 'aspect-ratio': ratio };
+    }
+
+    const { Size } = target.properties as Readonly<GuiObjectProperties>;
+    width = udimToCss(Size.X);
+    height = udimToCss(Size.Y);
   }
-
-  if (!target.capabilities.guiObject) {
-    return styles;
-  }
-
-  const targetProperties = target.properties as Readonly<GuiObjectProperties>;
-  const width = udimToCss(targetProperties.Size.X);
-  const height = udimToCss(targetProperties.Size.Y);
 
   return {
-    ...styles,
+    'aspect-ratio': ratio,
     'max-width': width,
     'max-height': height,
     width: properties.DominantAxis === 'Width' ? width : 'auto',

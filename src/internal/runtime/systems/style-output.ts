@@ -1,5 +1,5 @@
 /** CSS declarations currently supported by FrameKit modifiers and layouts. */
-export type StyleProperty =
+type StyleProperty =
   | `--${string}`
   | 'align-content'
   | 'align-items'

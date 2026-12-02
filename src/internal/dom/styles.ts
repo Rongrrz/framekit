@@ -1,6 +1,6 @@
-export type StyleLayer = 'modifier' | 'layout' | 'parent-layout' | 'placement';
+type StyleLayer = 'modifier' | 'layout' | 'parent-layout' | 'placement';
 
-export type StyleValues = Readonly<{ [property: string]: string | undefined }>;
+type StyleValues = Readonly<{ [property: string]: string | undefined }>;
 
 type StyleRecord = Record<string, string | undefined>;
 

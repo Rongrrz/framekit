@@ -23,7 +23,7 @@ export type ScreenGuiProperties = InstanceProperties & {
 };
 
 /** Mounting operations unique to ScreenGui roots. */
-export type ScreenGuiMethods = {
+type ScreenGuiMethods = {
   /** Mounts this GUI beneath a DOM element or selector. */
   mount(target: string | HTMLElement): void;
   /** Removes this GUI from the DOM without destroying it. */

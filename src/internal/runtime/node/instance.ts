@@ -37,7 +37,7 @@ export type Instance<Properties extends InstanceProperties = InstanceProperties>
   InstanceMethods<Properties>;
 
 /** Operations shared by every FrameKit instance. */
-export type InstanceMethods<Properties extends InstanceProperties = InstanceProperties> = {
+type InstanceMethods<Properties extends InstanceProperties = InstanceProperties> = {
   /** Tests an exact built-in class and narrows this instance to its concrete API. */
   isA<ClassName extends InstanceClassName>(className: ClassName): this is InstanceOf<ClassName>;
   /** Validates and applies several properties in one render pass. */
