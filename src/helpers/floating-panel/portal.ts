@@ -1,6 +1,8 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { createScreenGui } from '#elements/screen-gui.js';
-import { removeStyle, setStyle } from '#internal/dom/styles.js';
+import { preserveAttributes } from '#internal/dom/attributes.js';
+import { preserveInlineStyles, removeStyle, setStyle } from '#internal/dom/styles.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
 import { vector2 } from '#values/vector2.js';
@@ -61,18 +63,18 @@ export const createFloatingPanelPortal = (
   }
 
   const original = {
-    position: content.Position,
-    anchor: content.AnchorPoint,
-    visible: content.Visible,
-    id: panel.getAttribute('id'),
-    role: panel.getAttribute('role'),
-    pointerEvents: panel.style.pointerEvents,
-    expanded: element.getAttribute('aria-expanded'),
+    Position: content.Position,
+    AnchorPoint: content.AnchorPoint,
+    Visible: content.Visible,
   };
 
+  const originalRole = panel.getAttribute('role');
+  const restorePanelAttributes = preserveAttributes(panel, ['id', 'role']);
+  const restorePanelStyles = preserveInlineStyles(panel, ['pointer-events']);
+  const restoreExpanded = preserveAttributes(element, ['aria-expanded']);
   const id = panel.id || createPanelId(document, options.kind);
   const relation = popover ? 'aria-controls' : 'aria-describedby';
-  const relationAlreadyPresent = (element.getAttribute(relation) ?? '').split(/\s+/).includes(id);
+  let addedRelation = false;
 
   const layer = createScreenGui(
     { Name: popover ? 'PopoverLayer' : 'TooltipLayer', Enabled: false, DisplayOrder: 2147483647 },
@@ -80,31 +82,7 @@ export const createFloatingPanelPortal = (
   );
 
   const layerElement = layer.unsafeElement;
-  Object.assign(layerElement.style, {
-    pointerEvents: 'none',
-    margin: '0',
-    padding: '0',
-    border: '0',
-    background: 'transparent',
-  });
-
   const supportsPopover = typeof layerElement.showPopover === 'function';
-
-  if (supportsPopover) {
-    layerElement.setAttribute('popover', 'manual');
-  }
-
-  content.setProperties({
-    Position: udim2FromOffset(0, 0),
-    AnchorPoint: vector2(0, 0),
-    Visible: true,
-  });
-  panel.id = id;
-  panel.setAttribute('role', popover ? (original.role ?? 'group') : 'tooltip');
-  panel.style.pointerEvents = followCursor ? 'none' : 'auto';
-  content.Parent = layer;
-  // Modal dialogs make outside content inert even when it enters the top layer.
-  layer.mount(element.closest('dialog') ?? document.body ?? document.documentElement);
 
   const syncAppearance = (): void => {
     const appearance = window.getComputedStyle(element);
@@ -133,14 +111,6 @@ export const createFloatingPanelPortal = (
     }
   };
 
-  if (!relationAlreadyPresent) {
-    element.setAttribute(relation, [element.getAttribute(relation), id].filter(Boolean).join(' '));
-  }
-
-  if (popover) {
-    element.setAttribute('aria-expanded', 'false');
-  }
-
   const show = (): void => {
     if (layer.Enabled) {
       return;
@@ -155,7 +125,7 @@ export const createFloatingPanelPortal = (
   };
 
   const hide = (): void => {
-    if (!layer.Enabled) {
+    if (layer.isDestroyed() || !layer.Enabled) {
       return;
     }
 
@@ -172,8 +142,8 @@ export const createFloatingPanelPortal = (
     }
   };
 
-  const dispose = (): void => {
-    if (!relationAlreadyPresent) {
+  const restoreTrigger = (): void => {
+    if (addedRelation) {
       const remaining = (element.getAttribute(relation) ?? '')
         .split(/\s+/)
         .filter((token) => token && token !== id);
@@ -186,55 +156,105 @@ export const createFloatingPanelPortal = (
     }
 
     if (popover) {
-      restoreAttribute(element, 'aria-expanded', original.expanded);
+      restoreExpanded();
     }
-
-    if (!content.isDestroyed()) {
-      content.Parent = undefined;
-
-      if (options.kind === 'tooltip' && options.destroyContent) {
-        content.destroy();
-      } else {
-        content.setProperties({
-          Position: original.position,
-          AnchorPoint: original.anchor,
-          Visible: original.visible,
-        });
-        restoreAttribute(panel, 'id', original.id);
-        restoreAttribute(panel, 'role', original.role);
-        panel.style.pointerEvents = original.pointerEvents;
-      }
-    }
-
-    layer.destroy();
   };
 
-  return Object.freeze({
-    target: element,
-    panel,
-    content,
-    document,
-    window,
-    layerElement,
-    isVisible: () => layer.Enabled,
-    show,
-    hide,
-    setExpanded,
-    syncAppearance,
+  const restoreContent = (): void => {
+    if (content.isDestroyed()) {
+      return;
+    }
+
+    if (content.Parent === layer) {
+      content.Parent = undefined;
+    }
+
+    if (options.kind === 'tooltip' && options.destroyContent) {
+      content.destroy();
+    } else {
+      restorePanelAttributes();
+      restorePanelStyles();
+      content.setProperties(original);
+    }
+  };
+
+  const dispose = (): void =>
+    runCleanups(
+      [restoreTrigger, restoreContent, () => layer.destroy()],
+      'Multiple floating panel portal cleanups failed.',
+    );
+
+  return withCleanupOnError(
+    () => {
+      Object.assign(layerElement.style, {
+        pointerEvents: 'none',
+        margin: '0',
+        padding: '0',
+        border: '0',
+        background: 'transparent',
+      });
+
+      if (supportsPopover) {
+        layerElement.setAttribute('popover', 'manual');
+      }
+
+      content.setProperties({
+        Position: udim2FromOffset(0, 0),
+        AnchorPoint: vector2(0, 0),
+        Visible: true,
+      });
+
+      if (target.isDestroyed() || content.isDestroyed()) {
+        throw new Error('Floating panel trigger or content was destroyed during setup.');
+      }
+
+      if (content.Parent || panel.isConnected) {
+        throw new Error('Floating panel content must be detached.');
+      }
+
+      panel.id = id;
+      panel.setAttribute('role', popover ? (originalRole ?? 'group') : 'tooltip');
+      panel.style.pointerEvents = followCursor ? 'none' : 'auto';
+      content.Parent = layer;
+      // Modal dialogs make outside content inert even when it enters the top layer.
+      layer.mount(element.closest('dialog') ?? document.body ?? document.documentElement);
+
+      const existingRelation = element.getAttribute(relation) ?? '';
+
+      if (!existingRelation.split(/\s+/).includes(id)) {
+        element.setAttribute(relation, [existingRelation, id].filter(Boolean).join(' '));
+        addedRelation = true;
+      }
+
+      setExpanded(false);
+
+      return Object.freeze({
+        target: element,
+        panel,
+        content,
+        document,
+        window,
+        layerElement,
+        isVisible: () => !layer.isDestroyed() && layer.Enabled,
+        show,
+        hide,
+        setExpanded,
+        syncAppearance,
+        dispose,
+      });
+    },
     dispose,
-  });
+    'Floating panel portal setup and cleanup failed.',
+  );
 };
 
 const createPanelId = (document: Document, kind: 'tooltip' | 'popover'): string => {
-  const id = `framekit-${kind}-${++nextPanelId}`;
+  let id: string;
 
-  return document.getElementById(id) ? createPanelId(document, kind) : id;
-};
+  do {
+    nextPanelId += 1;
+    id = `framekit-${kind}-${nextPanelId}`;
+  } while (document.getElementById(id));
 
-const restoreAttribute = (element: HTMLElement, name: string, value: string | null): void => {
-  if (value === null) {
-    element.removeAttribute(name);
-  } else {
-    element.setAttribute(name, value);
-  }
+  return id;
 };

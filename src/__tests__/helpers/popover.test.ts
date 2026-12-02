@@ -253,6 +253,7 @@ describe('popovers', () => {
     panel.AnchorPoint = anchor;
     panel.unsafeElement.id = 'actions-panel';
     panel.unsafeElement.setAttribute('role', 'region');
+    panel.unsafeElement.style.setProperty('pointer-events', 'none', 'important');
     target.unsafeElement.setAttribute('aria-controls', 'other');
     target.unsafeElement.setAttribute('aria-expanded', 'mixed');
 
@@ -268,8 +269,32 @@ describe('popovers', () => {
     expect(panel.AnchorPoint).toEqual(anchor);
     expect(panel.unsafeElement.id).toBe('actions-panel');
     expect(panel.unsafeElement.getAttribute('role')).toBe('region');
+    expect(panel.unsafeElement.style.getPropertyValue('pointer-events')).toBe('none');
+    expect(panel.unsafeElement.style.getPropertyPriority('pointer-events')).toBe('important');
     expect(target.unsafeElement.getAttribute('aria-controls')).toBe('other');
     expect(target.unsafeElement.getAttribute('aria-expanded')).toBe('mixed');
+  });
+
+  it('restores caller content if a property observer destroys the trigger during setup', () => {
+    const { target, panel, bind } = fixture();
+    const position = udim2FromOffset(15, 25);
+    panel.Position = position;
+    panel.unsafeElement.id = 'caller-panel';
+    panel.onPropertyChanged('Visible', (shown) => {
+      if (shown) {
+        target.destroy();
+      }
+    });
+
+    expect(() => bind()).toThrow(/destroyed/);
+
+    expect(panel.isDestroyed()).toBe(false);
+    expect(panel.Parent).toBeUndefined();
+    expect(panel.Visible).toBe(false);
+    expect(panel.Position).toEqual(position);
+    expect(panel.unsafeElement.id).toBe('caller-panel');
+    expect(panel.unsafeElement.isConnected).toBe(false);
+    expect(target.unsafeElement.hasAttribute('aria-controls')).toBe(false);
   });
 
   it.each(['target', 'content'])('releases the binding when %s is destroyed', (owner) => {

@@ -1,4 +1,5 @@
 import type { GuiObject } from '#elements/gui-object.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Unsubscribe } from '#state/signal.js';
 
@@ -17,8 +18,7 @@ export const bindFloatingPanel = (
   validatePanelOptions(target, options);
 
   const portal = createFloatingPanelPortal(target, content, options);
-  const controller = createFloatingPanelController(portal, options);
-  const disconnectInteractions = connectFloatingPanelInteractions(portal, controller, options);
+  const stops: Unsubscribe[] = [];
   let disposed = false;
 
   const dispose = (): void => {
@@ -27,16 +27,21 @@ export const bindFloatingPanel = (
     }
 
     disposed = true;
-    controller.dispose();
-    disconnectInteractions();
-    unregisterTargetDestroy();
-    unregisterContentDestroy();
-    portal.dispose();
+    runCleanups([...stops, portal.dispose], 'Multiple floating panel cleanups failed.');
   };
 
-  const unregisterTargetDestroy = target.onDestroy(dispose);
-  const unregisterContentDestroy = content.onDestroy(dispose);
-  controller.start();
+  return withCleanupOnError(
+    () => {
+      const controller = createFloatingPanelController(portal, options);
+      stops.push(controller.dispose);
+      stops.push(connectFloatingPanelInteractions(portal, controller, options));
+      stops.push(target.onDestroy(dispose));
+      stops.push(content.onDestroy(dispose));
+      controller.start();
 
-  return dispose;
+      return dispose;
+    },
+    dispose,
+    'Floating panel binding and cleanup failed.',
+  );
 };

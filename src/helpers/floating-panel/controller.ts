@@ -146,6 +146,10 @@ export const createFloatingPanelController = (
 
     content.Visible = true;
 
+    if (disposed || dismissed || !isTriggered()) {
+      return;
+    }
+
     if (!portal.isVisible()) {
       motion.prepare();
       portal.show();
