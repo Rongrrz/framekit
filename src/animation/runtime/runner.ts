@@ -7,10 +7,14 @@ import {
   releaseAnimationProperties,
   type AnimationOwner,
 } from './ownership.js';
-import { cancelAnimationTask, scheduleAnimationTask } from './scheduler.js';
+import {
+  cancelAnimationTask,
+  isAnimationTaskScheduled,
+  scheduleAnimationTask,
+} from './scheduler.js';
 
-export type AnimationRunner<Properties extends InstanceProperties> = {
-  claim(properties: readonly (keyof Properties)[]): void;
+type AnimationRunner<Properties extends InstanceProperties> = {
+  claim(properties: readonly (keyof Properties)[]): boolean;
   release(properties: readonly (keyof Properties)[]): void;
   apply(patch: Partial<Properties>): void;
   schedule(): void;
@@ -32,29 +36,20 @@ export function createAnimationRunner<Properties extends InstanceProperties>(
   node: Instance<Properties>,
   options: AnimationRunnerOptions<Properties>,
 ): AnimationRunner<Properties> {
-  const claimedProperties = new Set<keyof Properties>();
-  let scheduled = false;
   let disposed = false;
 
   const owner: AnimationOwner = {
     cancelPropertyFromConflict: (property) =>
       options.cancelPropertyFromConflict(property as keyof Properties),
+    isDisposed: () => disposed,
   };
 
-  function claim(properties: readonly (keyof Properties)[]): void {
-    claimAnimationProperties(node, properties, owner);
-
-    for (const property of properties) {
-      claimedProperties.add(property);
-    }
+  function claim(properties: readonly (keyof Properties)[]): boolean {
+    return claimAnimationProperties(node, properties, owner);
   }
 
   function release(properties: readonly (keyof Properties)[]): void {
-    releaseAnimationProperties(node, properties, owner);
-
-    for (const property of properties) {
-      claimedProperties.delete(property);
-    }
+    releaseAnimationProperties(node, owner, properties);
   }
 
   function apply(patch: Partial<Properties>): void {
@@ -62,20 +57,10 @@ export function createAnimationRunner<Properties extends InstanceProperties>(
   }
 
   function schedule(): void {
-    if (scheduled) {
-      return;
-    }
-
-    scheduled = true;
     scheduleAnimationTask(options.frame);
   }
 
   function cancelFrame(): void {
-    if (!scheduled) {
-      return;
-    }
-
-    scheduled = false;
     cancelAnimationTask(options.frame);
   }
 
@@ -97,7 +82,7 @@ export function createAnimationRunner<Properties extends InstanceProperties>(
       options.onDestroy();
     } finally {
       cancelFrame();
-      release([...claimedProperties]);
+      releaseAnimationProperties(node, owner);
     }
   }
 
@@ -109,7 +94,7 @@ export function createAnimationRunner<Properties extends InstanceProperties>(
     apply,
     schedule,
     cancelFrame,
-    isScheduled: () => scheduled,
+    isScheduled: () => isAnimationTaskScheduled(options.frame),
     isDestroyed: () => disposed || lifecycle.isDestroyed(node),
     assertUsable,
     dispose,

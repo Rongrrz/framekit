@@ -33,6 +33,37 @@ describe('tweens', () => {
     expect(frame.isDestroyed()).toBe(false);
   });
 
+  it('stops a property handoff when the incoming tween is disposed by a cancellation listener', () => {
+    const frame = trackNode(createFrame({ Rotation: 0 }));
+    const outgoing = createTween(frame, { Duration: 1 }, { Rotation: 90 });
+    const independent = createTween(frame, { Duration: 2 }, { Position: udim2FromOffset(50, 0) });
+    const incoming = createTween(
+      frame,
+      { Duration: 1 },
+      { BackgroundTransparency: 0.5, Rotation: 180, Position: udim2FromOffset(100, 0) },
+    );
+    outgoing.completed.subscribe(() => incoming.dispose());
+    outgoing.play();
+    independent.play();
+
+    incoming.play();
+    advance(1000);
+
+    expect(incoming.playbackState()).toBe('Idle');
+    expect(() => incoming.play()).toThrow(/disposed/);
+    expect(frame.Rotation).toBe(0);
+    expect(independent.playbackState()).toBe('Playing');
+
+    const replacement = createTween(
+      frame,
+      { Duration: 0 },
+      { BackgroundTransparency: 0.75, Rotation: 45 },
+    );
+    replacement.play();
+    expect(frame.BackgroundTransparency).toBe(0.75);
+    expect(frame.Rotation).toBe(45);
+  });
+
   it('accepts structural values consistently with direct property assignments', () => {
     const position = { ...udim2FromOffset(0, 0), tag: 'start' };
     const goal = { ...udim2FromOffset(100, 50), tag: 'goal' };

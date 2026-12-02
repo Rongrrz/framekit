@@ -1,6 +1,6 @@
 import { throwCollectedErrors } from '#internal/errors.js';
 
-export type AnimationFrameTask = (timestamp: number) => void;
+type AnimationFrameTask = (timestamp: number) => void;
 
 const activeTasks = new Set<AnimationFrameTask>();
 
@@ -10,9 +10,13 @@ let scheduledFrame: ReturnType<typeof requestAnimationFrame> | undefined;
 
 let runningFrame = false;
 
+export function isAnimationTaskScheduled(task: AnimationFrameTask): boolean {
+  return activeTasks.has(task) || pendingTasks.has(task);
+}
+
 /** Schedules persistent animation work behind the runtime's single browser-frame callback. */
 export function scheduleAnimationTask(task: AnimationFrameTask): void {
-  if (activeTasks.has(task) || pendingTasks.has(task)) {
+  if (isAnimationTaskScheduled(task)) {
     return;
   }
 

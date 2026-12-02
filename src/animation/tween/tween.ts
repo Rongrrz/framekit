@@ -148,7 +148,10 @@ export function createTween<Properties extends InstanceProperties>(
       startedAtMs = performance.now();
     }
 
-    runner.claim(goalKeys);
+    if (!runner.claim(goalKeys)) {
+      return;
+    }
+
     playbackState = elapsedBeforePauseMs < delayMs ? 'Delayed' : 'Playing';
 
     if (durationMs === 0 && delayMs === 0) {

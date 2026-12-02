@@ -8,6 +8,7 @@ import type { Unsubscribe } from '#state/signal.js';
 
 export type AnimationOwner = {
   cancelPropertyFromConflict(property: PropertyKey): void;
+  isDisposed(): boolean;
 };
 
 type PropertyClaim = Readonly<{
@@ -21,7 +22,7 @@ export function claimAnimationProperties<Properties extends InstanceProperties>(
   node: Instance<Properties>,
   properties: readonly (keyof Properties)[],
   owner: AnimationOwner,
-): void {
+): boolean {
   const newlyClaimedProperties: (keyof Properties)[] = [];
 
   try {
@@ -32,21 +33,28 @@ export function claimAnimationProperties<Properties extends InstanceProperties>(
 
       cancelConflictingPropertyOwners(node, property, owner);
 
+      // Releasing a conflicting tween can invoke observers that dispose the incoming owner.
+      if (owner.isDisposed()) {
+        return false;
+      }
+
       const claim = createPropertyClaim(node, property, owner);
       getOrCreateNodeClaims(node).set(property, claim);
       newlyClaimedProperties.push(property);
     }
   } catch (error) {
-    releaseAnimationProperties(node, newlyClaimedProperties, owner);
+    releaseAnimationProperties(node, owner, newlyClaimedProperties);
 
     throw error;
   }
+
+  return true;
 }
 
-export function releaseAnimationProperties<Properties extends InstanceProperties>(
-  node: Instance<Properties>,
-  properties: readonly (keyof Properties)[],
+export function releaseAnimationProperties(
+  node: Instance,
   owner: AnimationOwner,
+  properties?: Iterable<PropertyKey>,
 ): void {
   const propertyClaims = claimsByNode.get(node);
 
@@ -54,7 +62,7 @@ export function releaseAnimationProperties<Properties extends InstanceProperties
     return;
   }
 
-  for (const property of properties) {
+  for (const property of properties ?? propertyClaims.keys()) {
     const claim = propertyClaims.get(property);
 
     if (claim?.owner !== owner) {
@@ -158,7 +166,7 @@ function cancelConflictingPropertyOwners(
   const errors: unknown[] = [];
   let owner = claimsByNode.get(node)?.get(property)?.owner;
 
-  while (owner && owner !== ownerToKeep) {
+  while (owner && owner !== ownerToKeep && !ownerToKeep?.isDisposed()) {
     try {
       owner.cancelPropertyFromConflict(property);
     } catch (error) {

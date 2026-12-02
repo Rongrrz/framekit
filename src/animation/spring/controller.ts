@@ -83,7 +83,10 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     });
 
     const goalProperties = preparedGoal.map(({ property }) => property);
-    runner.claim(goalProperties);
+
+    if (!runner.claim(goalProperties)) {
+      return;
+    }
 
     for (const { property, start, goal: target } of preparedGoal) {
       const existingSpring = springsByProperty.get(property);
@@ -127,7 +130,7 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     }
 
     runner.release(properties);
-    cancelFrame();
+    runner.cancelFrame();
   }
 
   function stopProperty(property: keyof Properties): void {
@@ -139,7 +142,7 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     runner.release([property]);
 
     if (springsByProperty.size === 0) {
-      cancelFrame();
+      runner.cancelFrame();
     }
   }
 
@@ -154,7 +157,7 @@ export function createSpringBinding<Properties extends InstanceProperties>(
 
   function advanceSprings(timestampMs: number): void {
     if (springsByProperty.size === 0 || runner.isDestroyed()) {
-      cancelFrame();
+      runner.cancelFrame();
 
       return;
     }
@@ -197,16 +200,12 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     runner.release([...settledProperties.keys()]);
 
     if (springsByProperty.size === 0) {
-      cancelFrame();
+      runner.cancelFrame();
 
       if (settledProperties.size > 0) {
         emitSignalSafely(completedEmitter);
       }
     }
-  }
-
-  function cancelFrame(): void {
-    runner.cancelFrame();
   }
 
   function assertUsable(): void {
