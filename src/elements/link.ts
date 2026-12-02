@@ -50,10 +50,10 @@ export function createLink(
 ): Link {
   const element = resolveOwnerDocument(options).createElement('a');
 
-  const node = createTextNode(
-    'Link',
+  const node = createTextNode({
+    className: 'Link',
     element,
-    {
+    defaultProperties: {
       ...createDefaultTextProperties(),
       Name: 'Link',
       TextUnderline: true,
@@ -64,8 +64,7 @@ export function createLink(
       AccessibleLabel: '',
     },
     initialProperties,
-    'span',
-    (properties, changedProperties) => {
+    renderProperties: (properties, changedProperties) => {
       if (changedProperties.has('Href')) {
         setOptionalAttribute(element, 'href', properties.Href);
       }
@@ -86,10 +85,10 @@ export function createLink(
         setOptionalAttribute(element, 'aria-label', properties.AccessibleLabel);
       }
     },
-    linkEventMethods,
-    (properties) => validateLinkProperties(properties, element.ownerDocument),
-    false,
-  ) as Link;
+    methods: linkEventMethods,
+    validateProperties: (properties) => validateLinkProperties(properties, element.ownerDocument),
+    canContainGuiChildren: false,
+  }) as Link;
 
   const listenerController = createRealmAbortController(element);
   element.addEventListener('click', (event) => emitNodeEvent(node, guiEventKeys.click, event), {

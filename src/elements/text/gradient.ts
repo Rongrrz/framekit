@@ -1,3 +1,5 @@
+import { setStyle } from '#internal/dom/styles.js';
+
 export const textGradientFillProperty = '--framekit-text-gradient-fill';
 
 export const textGradientImageProperty = '--framekit-text-gradient-image';
@@ -12,5 +14,3 @@ export function initializeTextGradient(host: HTMLElement, text: HTMLElement): vo
   text.style.setProperty('-webkit-background-clip', 'text');
   text.style.webkitTextFillColor = `var(${textGradientFillProperty}, currentcolor)`;
 }
-
-import { setStyle } from '#internal/dom/styles.js';

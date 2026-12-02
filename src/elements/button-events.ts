@@ -18,6 +18,12 @@ export type ButtonProperties = {
   AccessibleLabel: string;
 };
 
+export const defaultButtonProperties = {
+  Disabled: false,
+  AutoButtonColor: true,
+  AccessibleLabel: '',
+} satisfies ButtonProperties;
+
 /** Shared instance shape for text and image buttons. */
 export type ButtonElement<
   Properties extends GuiObjectProperties & ButtonProperties = GuiObjectProperties &
@@ -119,7 +125,16 @@ export function initializeButtonElement<Properties extends GuiObjectProperties &
 export function renderButtonProperties(
   element: HTMLButtonElement,
   properties: Readonly<ButtonProperties>,
+  changedProperties: ReadonlySet<PropertyKey>,
 ): void {
+  if (
+    !changedProperties.has('Disabled') &&
+    !changedProperties.has('AutoButtonColor') &&
+    !changedProperties.has('AccessibleLabel')
+  ) {
+    return;
+  }
+
   element.disabled = properties.Disabled;
   element.style.cursor = properties.Disabled ? 'not-allowed' : 'pointer';
   element.toggleAttribute('data-framekit-auto-button-color', properties.AutoButtonColor);

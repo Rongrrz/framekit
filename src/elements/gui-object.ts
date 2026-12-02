@@ -77,7 +77,7 @@ export function createDefaultGuiObjectProperties(): GuiObjectProperties {
   return { ...defaultGuiObjectProperties };
 }
 
-type GuiObjectNodeOptions<Properties extends GuiObjectProperties> = {
+export type GuiObjectNodeOptions<Properties extends GuiObjectProperties> = {
   className: string;
   element: HTMLElement;
   defaultProperties: Properties;

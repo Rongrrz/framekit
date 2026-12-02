@@ -1,12 +1,12 @@
 import { resolveOwnerDocument, type DomOptions } from '#internal/dom/environment.js';
 import { setStyle } from '#internal/dom/styles.js';
-import { buttonEventMethods, type GuiMethodTable } from '#internal/runtime/node/gui-events.js';
-import type { GuiElement, PropertyRenderer } from '#internal/runtime/node/gui-node.js';
-import type { PropertyValidator } from '#internal/runtime/node/registry.js';
+import { buttonEventMethods } from '#internal/runtime/node/gui-events.js';
+import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { getNodeProperties } from '#internal/runtime/systems/properties.js';
 import { assertAllowedValue, assertBoolean } from '#internal/validation.js';
 
 import {
+  defaultButtonProperties,
   initializeButtonElement,
   renderButtonProperties,
   type ButtonElement,
@@ -16,6 +16,7 @@ import {
 import {
   createDefaultGuiObjectProperties,
   createGuiObjectNode,
+  type GuiObjectNodeOptions,
   type GuiObjectProperties,
 } from './gui-object.js';
 import { initializeTextGradient } from './text/gradient.js';
@@ -24,7 +25,7 @@ import {
   updateRichTextColors,
   type RichTextContent,
 } from './text/rich-text.js';
-import { bindTextScaleResize } from './text/sizing.js';
+import { bindTextScaleResize, renderTextSize } from './text/sizing.js';
 import { initializeTextStrokeHost, syncTextStrokeHost } from './text/stroke.js';
 import {
   createDefaultTextStyleProperties,
@@ -94,13 +95,13 @@ export function createTextLabel(
   const { TextTagName = 'span', ...properties } = initialProperties;
   assertAllowedValue(TextTagName, textTagNames, 'TextLabel TextTagName');
 
-  return createTextNode(
-    'TextLabel',
-    resolveOwnerDocument(options).createElement('div'),
-    createDefaultTextProperties(),
-    properties,
-    TextTagName,
-  );
+  return createTextNode({
+    className: 'TextLabel',
+    element: resolveOwnerDocument(options).createElement('div'),
+    defaultProperties: createDefaultTextProperties(),
+    initialProperties: properties,
+    textTagName: TextTagName,
+  });
 }
 
 /** Creates a text node with button events. */
@@ -110,31 +111,21 @@ export function createTextButton(
 ): TextButton {
   const element = resolveOwnerDocument(options).createElement('button');
 
-  const node = createTextNode(
-    'TextButton',
+  const node = createTextNode({
+    className: 'TextButton',
     element,
-    {
+    defaultProperties: {
       ...createDefaultTextProperties(),
+      ...defaultButtonProperties,
       Name: 'TextButton',
-      Disabled: false,
-      AutoButtonColor: true,
-      AccessibleLabel: '',
     },
     initialProperties,
-    'span',
-    (properties, changedProperties) => {
-      if (
-        changedProperties.has('Disabled') ||
-        changedProperties.has('AutoButtonColor') ||
-        changedProperties.has('AccessibleLabel')
-      ) {
-        renderButtonProperties(element, properties);
-      }
-    },
-    buttonEventMethods,
-    undefined,
-    false,
-  ) as TextButton;
+    renderProperties: (properties, changedProperties) =>
+      renderButtonProperties(element, properties, changedProperties),
+    methods: buttonEventMethods,
+    validateProperties: validateButtonProperties,
+    canContainGuiChildren: false,
+  }) as TextButton;
 
   initializeButtonElement(node, element);
 
@@ -152,17 +143,18 @@ export function createDefaultTextProperties(): TextLabelProperties {
   };
 }
 
-export function createTextNode<Properties extends TextLabelProperties>(
-  className: string,
-  element: HTMLElement,
-  defaultProperties: Properties,
-  initialProperties: Partial<Properties>,
-  textTagName: TextTagName,
-  renderAdditionalProperties?: PropertyRenderer<Properties>,
-  methods?: GuiMethodTable,
-  validateAdditionalProperties?: PropertyValidator<Properties>,
-  canContainGuiChildren = true,
-): GuiElement<Properties> {
+type TextNodeOptions<Properties extends TextLabelProperties> = Omit<
+  GuiObjectNodeOptions<Properties>,
+  'capabilities' | 'initialRenderProperties'
+> & { textTagName?: TextTagName };
+
+export function createTextNode<Properties extends TextLabelProperties>({
+  textTagName = 'span',
+  renderProperties: renderAdditionalProperties,
+  validateProperties: validateAdditionalProperties,
+  ...options
+}: TextNodeOptions<Properties>): GuiElement<Properties> {
+  const { element } = options;
   const text = element.ownerDocument.createElement(textTagName);
   text.dataset.framekitText = '';
   Object.assign(text.style, {
@@ -181,10 +173,7 @@ export function createTextNode<Properties extends TextLabelProperties>(
   let richContent: RichTextContent | undefined;
 
   const node = createGuiObjectNode({
-    className,
-    element,
-    defaultProperties,
-    initialProperties,
+    ...options,
 
     renderProperties: (properties, changedProperties) => {
       if (changedProperties.has('AutomaticSize')) {
@@ -242,8 +231,6 @@ export function createTextNode<Properties extends TextLabelProperties>(
       renderAdditionalProperties?.(properties, changedProperties);
     },
 
-    methods,
-    canContainGuiChildren,
     capabilities: { displayText: true },
 
     validateProperties: (properties) => {
@@ -253,23 +240,16 @@ export function createTextNode<Properties extends TextLabelProperties>(
   });
 
   bindTextScaleResize(node, element, () => {
-    const properties = getNodeProperties(node);
-    renderTextStyle(text, properties);
-    syncTextStrokeHost(element, properties, text.style.fontSize, text.textContent ?? '');
+    renderTextSize(text, getNodeProperties(node));
+    setStyle(element, 'font-size', text.style.fontSize);
   });
 
   return node;
 }
 
-function validateTextProperties(
-  properties: Readonly<TextLabelProperties | TextButtonProperties>,
-): void {
+function validateTextProperties(properties: Readonly<TextLabelProperties>): void {
   validateTextStyleProperties(properties);
   assertBoolean(properties.TextSelectable, 'TextSelectable');
   assertBoolean(properties.TextUnderline, 'TextUnderline');
   assertBoolean(properties.RichText, 'RichText');
-
-  if ('Disabled' in properties) {
-    validateButtonProperties(properties);
-  }
 }

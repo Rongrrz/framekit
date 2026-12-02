@@ -1,9 +1,10 @@
 import { resolveOwnerDocument, type DomOptions } from '#internal/dom/environment.js';
-import { buttonEventMethods, type GuiMethodTable } from '#internal/runtime/node/gui-events.js';
-import type { GuiElement, PropertyRenderer } from '#internal/runtime/node/gui-node.js';
+import { buttonEventMethods } from '#internal/runtime/node/gui-events.js';
+import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertAllowedValue, assertString, assertUnitInterval } from '#internal/validation.js';
 
 import {
+  defaultButtonProperties,
   initializeButtonElement,
   renderButtonProperties,
   type ButtonElement,
@@ -13,6 +14,7 @@ import {
 import {
   createDefaultGuiObjectProperties,
   createGuiObjectNode,
+  type GuiObjectNodeOptions,
   type GuiObjectProperties,
 } from './gui-object.js';
 
@@ -73,12 +75,12 @@ export function createImageLabel(
   const { TagName = 'div', ...properties } = initialProperties;
   assertAllowedValue(TagName, imageLabelTagNames, 'ImageLabel TagName');
 
-  return createImageNode(
-    'ImageLabel',
-    resolveOwnerDocument(options).createElement(TagName),
-    createDefaultImageProperties(),
-    properties,
-  ) as ImageLabel;
+  return createImageNode({
+    className: 'ImageLabel',
+    element: resolveOwnerDocument(options).createElement(TagName),
+    defaultProperties: createDefaultImageProperties(),
+    initialProperties: properties,
+  }) as ImageLabel;
 }
 
 /** Creates an image node with button events. */
@@ -88,29 +90,21 @@ export function createImageButton(
 ): ImageButton {
   const element = resolveOwnerDocument(options).createElement('button');
 
-  const node = createImageNode(
-    'ImageButton',
+  const node = createImageNode({
+    className: 'ImageButton',
     element,
-    {
+    defaultProperties: {
       ...createDefaultImageProperties(),
+      ...defaultButtonProperties,
       Name: 'ImageButton',
-      Disabled: false,
-      AutoButtonColor: true,
-      AccessibleLabel: '',
     },
     initialProperties,
-    (properties, changedProperties) => {
-      if (
-        changedProperties.has('Disabled') ||
-        changedProperties.has('AutoButtonColor') ||
-        changedProperties.has('AccessibleLabel')
-      ) {
-        renderButtonProperties(element, properties);
-      }
-    },
-    buttonEventMethods,
-    false,
-  ) as ImageButton;
+    renderProperties: (properties, changedProperties) =>
+      renderButtonProperties(element, properties, changedProperties),
+    methods: buttonEventMethods,
+    validateProperties: validateButtonProperties,
+    canContainGuiChildren: false,
+  }) as ImageButton;
 
   initializeButtonElement(node, element);
 
@@ -129,15 +123,12 @@ function createDefaultImageProperties(): ImageLabelProperties {
   };
 }
 
-function createImageNode<Properties extends ImageLabelProperties>(
-  className: string,
-  element: HTMLElement,
-  defaultProperties: Properties,
-  initialProperties: Partial<Properties>,
-  renderAdditionalProperties?: PropertyRenderer<Properties>,
-  methods?: GuiMethodTable,
-  canContainGuiChildren = true,
-): GuiElement<Properties> {
+function createImageNode<Properties extends ImageLabelProperties>({
+  renderProperties: renderAdditionalProperties,
+  validateProperties: validateAdditionalProperties,
+  ...options
+}: GuiObjectNodeOptions<Properties>): GuiElement<Properties> {
+  const { element } = options;
   const image = element.ownerDocument.createElement('img');
   image.draggable = false;
   image.decoding = 'async';
@@ -153,10 +144,7 @@ function createImageNode<Properties extends ImageLabelProperties>(
   element.prepend(image);
 
   return createGuiObjectNode({
-    className,
-    element,
-    defaultProperties,
-    initialProperties,
+    ...options,
 
     renderProperties: (properties, changedProperties) => {
       if (changedProperties.has('Image')) {
@@ -178,26 +166,19 @@ function createImageNode<Properties extends ImageLabelProperties>(
       renderAdditionalProperties?.(properties, changedProperties);
     },
 
-    methods,
-    canContainGuiChildren,
-    validateProperties: (properties) => validateImageProperties(properties, element.ownerDocument),
+    validateProperties: (properties) => {
+      validateImageProperties(properties);
+      validateAdditionalProperties?.(properties);
+      validateImageSource(properties.Image, element.ownerDocument);
+    },
   });
 }
 
-function validateImageProperties(
-  properties: Readonly<ImageLabelProperties | ImageButtonProperties>,
-  ownerDocument: Document,
-): void {
+function validateImageProperties(properties: Readonly<ImageLabelProperties>): void {
   assertString(properties.Image, 'Image');
   assertString(properties.AltText, 'AltText');
   assertUnitInterval(properties.ImageTransparency, 'ImageTransparency');
   assertAllowedValue(properties.ScaleType, scaleTypes, 'ScaleType');
-
-  if ('Disabled' in properties) {
-    validateButtonProperties(properties);
-  }
-
-  validateImageSource(properties.Image, ownerDocument);
 }
 
 function setImageSource(element: HTMLImageElement, source: string): void {
