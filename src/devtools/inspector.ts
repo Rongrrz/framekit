@@ -7,6 +7,7 @@ import { bindInspectorDetails } from './details-view.js';
 import { bindInspectorHierarchy } from './hierarchy-view.js';
 import { projectHierarchy } from './model.js';
 import { bindInspectorPicker } from './picker.js';
+import { createSelectionHistory } from './selection-history.js';
 import { inspectionDocument } from './snapshot.js';
 import { colors } from './view.js';
 import { bindInspectorWindow } from './window.js';
@@ -54,9 +55,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     details: { panel: detailPanel, tab: detailsTab, back, forward, search: propertySearch },
   } = workspace;
 
-  let selected = root;
-  let history: Instance[] = [root];
-  let historyIndex = 0;
+  const history = createSelectionHistory(root);
   let compactPanel: 'hierarchy' | 'details' = 'hierarchy';
 
   const collapsed = new Set(
@@ -168,46 +167,24 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       }
     }
 
-    history = history.filter((node) => live.has(node));
+    history.retain(live);
 
-    if (!live.has(selected)) {
-      selected = root;
-    }
-
-    historyIndex = history.indexOf(selected);
-
-    if (historyIndex < 0) {
-      history.push(selected);
-      historyIndex = history.length - 1;
-    }
-
+    const selected = history.selected;
     const projected = projectHierarchy(root, collapsed, search.Text);
     hierarchyView.render(projected, selected, collapsed, search.Text);
     treeEmpty.Visible = projected.length === 0;
     treeCount.Text = `${projected.length} shown · ${live.size} instances`;
     expand.Disabled = collapse.Disabled = Boolean(search.Text.trim());
-    back.Disabled = historyIndex === 0;
-    forward.Disabled = historyIndex === history.length - 1;
+    back.Disabled = !history.canGoBack;
+    forward.Disabled = !history.canGoForward;
 
-    const path: Instance[] = [];
-
-    for (
-      let parent = selected === root ? undefined : selected.Parent;
-      parent;
-      parent = parent === root ? undefined : parent.Parent
-    ) {
-      path.unshift(parent);
-    }
-
-    updateDetails(selected, path, propertySearch.Text);
+    updateDetails(selected, ancestorPath(root, selected), propertySearch.Text);
   };
 
   const showSelection = (): void => {
-    for (
-      let parent = selected === root ? undefined : selected.Parent;
-      parent;
-      parent = parent === root ? undefined : parent.Parent
-    ) {
+    const selected = history.selected;
+
+    for (const parent of ancestorPath(root, selected)) {
       collapsed.delete(parent);
     }
 
@@ -221,7 +198,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     compactPanel = 'details';
     layout();
     refresh();
-    hierarchyView.reveal(selected, !tabs.Visible);
+    hierarchyView.reveal(history.selected, !tabs.Visible);
 
     if (tabs.Visible) {
       detailsTab.focus();
@@ -233,26 +210,18 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       throw new TypeError('Selection must belong to the inspected hierarchy.');
     }
 
-    if (node !== selected) {
-      history = history.slice(0, historyIndex + 1);
-      history.push(node);
-      historyIndex = history.length - 1;
-    }
-
-    selected = node;
+    history.select(node);
     showSelection();
   };
 
   back.onClick(() => {
-    if (historyIndex > 0) {
-      selected = history[--historyIndex]!;
+    if (history.move(-1)) {
       showSelection();
     }
   });
 
   forward.onClick(() => {
-    if (historyIndex + 1 < history.length) {
-      selected = history[++historyIndex]!;
+    if (history.move(1)) {
       showSelection();
     }
   });
@@ -312,10 +281,24 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     unregisterRoot();
     document.removeEventListener('keydown', keydown);
     collapsed.clear();
-    history = [];
+    history.clear();
   });
   updateWindow();
   refresh();
 
   return Object.freeze({ gui, select, refresh });
 };
+
+function ancestorPath(root: Instance, node: Instance): Instance[] {
+  const path: Instance[] = [];
+
+  for (let parent = node === root ? undefined : node.Parent; parent; parent = parent.Parent) {
+    path.push(parent);
+
+    if (parent === root) {
+      break;
+    }
+  }
+
+  return path.reverse();
+}

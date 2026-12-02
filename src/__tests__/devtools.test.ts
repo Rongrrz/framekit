@@ -104,6 +104,52 @@ it('owns the inspector lifetime without adding it to the inspected tree', () => 
   foreign.destroy();
 });
 
+it('navigates repeated inspector visits and removes detached entries from history', () => {
+  const root = createFrame({ Name: 'Root' });
+  const first = createFrame({ Name: 'First' });
+  const second = createFrame({ Name: 'Second' });
+  first.Parent = root;
+  second.Parent = root;
+
+  const inspector = createRuntimeInspector(root);
+  inspector.gui.mount(document.body);
+
+  try {
+    const element = inspector.gui.unsafeElement;
+    const back = element.querySelector<HTMLButtonElement>(
+      '[aria-label="Previous inspected instance"]',
+    )!;
+    const forward = element.querySelector<HTMLButtonElement>(
+      '[aria-label="Next inspected instance"]',
+    )!;
+    const selectedLabel = (): string | null | undefined =>
+      element.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute('aria-label');
+
+    inspector.select(first);
+    inspector.select(second);
+    inspector.select(first);
+    inspector.refresh();
+
+    expect(forward.disabled).toBe(true);
+    back.click();
+    expect(selectedLabel()).toBe('Second (Frame)');
+    forward.click();
+    expect(selectedLabel()).toBe('First (Frame)');
+
+    second.Parent = undefined;
+    inspector.refresh();
+    expect(forward.disabled).toBe(true);
+    back.click();
+    expect(selectedLabel()).toBe('First (Frame)');
+    back.click();
+    expect(selectedLabel()).toBe('Root (Frame)');
+    expect(back.disabled).toBe(true);
+  } finally {
+    root.destroy();
+    second.destroy();
+  }
+});
+
 it('uses the inspected document and removes its styles, picking listeners, and refresh timer', () => {
   vi.useFakeTimers();
 

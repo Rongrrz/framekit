@@ -11,15 +11,21 @@ export const projectHierarchy = (
   query: string,
 ): readonly HierarchyRow[] => {
   const term = query.trim().toLowerCase();
-  const all: HierarchyRow[] = [];
+  const rows: HierarchyRow[] = [];
   const included = new Set<Instance>();
+  const pending = [{ node: root, level: 1 }];
 
-  const visit = (node: Instance, level: number): void => {
+  while (pending.length > 0) {
+    const { node, level } = pending.pop()!;
     const snapshot = inspectInstance(node);
-    all.push({ node, level, snapshot });
+    rows.push({ node, level, snapshot });
 
     if (term && `${node.Name} ${snapshot.className}`.toLowerCase().includes(term)) {
       for (let ancestor: Instance | undefined = node; ancestor; ancestor = ancestor.Parent) {
+        if (included.has(ancestor)) {
+          break;
+        }
+
         included.add(ancestor);
 
         if (ancestor === root) {
@@ -28,26 +34,16 @@ export const projectHierarchy = (
       }
     }
 
-    snapshot.children.forEach((child) => visit(child, level + 1));
-  };
-
-  visit(root, 1);
-
-  if (term) {
-    return all.filter((row) => included.has(row.node));
-  }
-
-  let hiddenBelow = Infinity;
-
-  return all.filter((row) => {
-    if (row.level > hiddenBelow) {
-      return false;
+    if (!term && collapsed.has(node)) {
+      continue;
     }
 
-    hiddenBelow = collapsed.has(row.node) ? row.level : Infinity;
+    for (let index = snapshot.children.length - 1; index >= 0; index -= 1) {
+      pending.push({ node: snapshot.children[index]!, level: level + 1 });
+    }
+  }
 
-    return true;
-  });
+  return term ? rows.filter((row) => included.has(row.node)) : rows;
 };
 
 export const propertyGroup = (name: string): string => {
