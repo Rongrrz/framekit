@@ -41,32 +41,40 @@ const sharedStyles = `
     background-color: var(--framekit-selection-background, revert);
     -webkit-text-fill-color: currentcolor;
   }
+
   [data-framekit]:focus-visible {
     outline: var(--framekit-focus-outline, revert);
     outline-offset: var(--framekit-focus-offset, revert);
   }
+
   [data-framekit][popover]:not(:popover-open),
   dialog[data-framekit]:not([open]) {
     display: none !important;
   }
+
   [data-framekit-button][data-framekit-auto-button-color] {
     transition: filter 140ms ease;
   }
+
   [data-framekit-button][data-framekit-auto-button-color]:not(:disabled):hover {
     filter: brightness(1.06);
   }
+
   [data-framekit-button][data-framekit-auto-button-color]:not(:disabled):active {
     filter: brightness(0.92);
   }
+
   @media (prefers-reduced-motion: reduce) {
     [data-framekit-button][data-framekit-auto-button-color] {
       transition-duration: 0.001ms;
     }
   }
+
   [data-framekit-text-control]::placeholder {
     color: var(--framekit-placeholder-color);
     opacity: 1;
   }
+
   [data-framekit-text-stroke-host]::before {
     content: var(--framekit-text-stroke-content, none) / "";
     position: absolute;
@@ -89,21 +97,26 @@ const sharedStyles = `
     -webkit-text-stroke-width: var(--framekit-text-stroke-width, 0px);
     paint-order: stroke fill;
   }
+
   [data-framekit="ScrollingFrame"] {
     scrollbar-color: var(--framekit-scrollbar-color) transparent;
     scrollbar-gutter: stable;
   }
+
   [data-framekit-rich-text]::before {
     content: none;
   }
+
   [data-framekit="ScrollingFrame"]::-webkit-scrollbar {
     width: var(--framekit-scrollbar-thickness);
     height: var(--framekit-scrollbar-thickness);
   }
+
   [data-framekit="ScrollingFrame"]::-webkit-scrollbar-track,
   [data-framekit="ScrollingFrame"]::-webkit-scrollbar-corner {
     background: transparent;
   }
+
   [data-framekit="ScrollingFrame"]::-webkit-scrollbar-thumb {
     min-height: 48px;
     border: 3px solid transparent;

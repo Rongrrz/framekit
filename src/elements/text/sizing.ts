@@ -1,15 +1,15 @@
 import { setStyle } from '#internal/dom/styles.js';
-import type { Instance, InstanceProperties } from '#internal/runtime/node/instance.js';
+import type { GuiElement } from '#internal/runtime/node/gui-node.js';
+import type { InstanceProperties } from '#internal/runtime/node/instance.js';
 
 import type { TextStyleProperties } from './style.js';
 
 type ObserverState = {
   observer: ResizeObserver;
-  observerConstructor: typeof ResizeObserver;
   renders: Map<Element, () => void>;
 };
 
-const observerStatesByConstructor = new Map<typeof ResizeObserver, ObserverState>();
+const observerStatesByConstructor = new WeakMap<typeof ResizeObserver, ObserverState>();
 
 const textMeasureContexts = new WeakMap<Document, CanvasRenderingContext2D | null>();
 
@@ -64,59 +64,57 @@ export function renderTextSize(
 
 /** Recalculates scaled text when browser layout changes without adding work to ordinary text. */
 export function bindTextScaleResize<Properties extends InstanceProperties & TextStyleProperties>(
-  owner: Instance<Properties>,
-  element: HTMLElement,
+  owner: GuiElement<Properties>,
   render: () => void,
 ): void {
-  let observerState: ObserverState | undefined;
+  let stopObserving: (() => void) | undefined;
 
   const setEnabled = (enabled: boolean): void => {
-    if (!enabled) {
-      if (!observerState) {
-        return;
-      }
-
-      observerState.observer.unobserve(element);
-      observerState.renders.delete(element);
-
-      if (observerState.renders.size === 0) {
-        observerState.observer.disconnect();
-        observerStatesByConstructor.delete(observerState.observerConstructor);
-      }
-
-      observerState = undefined;
-
-      return;
+    if (enabled) {
+      stopObserving ??= observeTextResize(owner.unsafeElement, render);
+    } else {
+      stopObserving?.();
+      stopObserving = undefined;
     }
-
-    const ResizeObserverConstructor =
-      element.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
-
-    if (observerState || typeof ResizeObserverConstructor !== 'function') {
-      return;
-    }
-
-    observerState = observerStatesByConstructor.get(ResizeObserverConstructor);
-
-    if (!observerState) {
-      const renders = new Map<Element, () => void>();
-      observerState = {
-        renders,
-        observerConstructor: ResizeObserverConstructor,
-        observer: new ResizeObserverConstructor((entries) =>
-          renderScaledTextEntries(entries, renders),
-        ),
-      };
-      observerStatesByConstructor.set(ResizeObserverConstructor, observerState);
-    }
-
-    observerState.renders.set(element, render);
-    observerState.observer.observe(element);
   };
 
   setEnabled(owner.TextScaled);
   owner.onPropertyChanged('TextScaled', setEnabled);
   owner.onDestroy(() => setEnabled(false));
+}
+
+function observeTextResize(element: HTMLElement, render: () => void): (() => void) | undefined {
+  const Constructor =
+    element.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+
+  if (typeof Constructor !== 'function') {
+    return undefined;
+  }
+
+  let state = observerStatesByConstructor.get(Constructor);
+
+  if (!state) {
+    const renders = new Map<Element, () => void>();
+    state = {
+      renders,
+      observer: new Constructor((entries) => renderScaledTextEntries(entries, renders)),
+    };
+    observerStatesByConstructor.set(Constructor, state);
+  }
+
+  const { observer, renders } = state;
+  observer.observe(element);
+  renders.set(element, render);
+
+  return () => {
+    observer.unobserve(element);
+    renders.delete(element);
+
+    if (renders.size === 0) {
+      observer.disconnect();
+      observerStatesByConstructor.delete(Constructor);
+    }
+  };
 }
 
 function renderScaledTextEntries(

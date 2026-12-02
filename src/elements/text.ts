@@ -239,7 +239,7 @@ export function createTextNode<Properties extends TextLabelProperties>({
     },
   });
 
-  bindTextScaleResize(node, element, () => {
+  bindTextScaleResize(node, () => {
     renderTextSize(text, getNodeProperties(node));
     setStyle(element, 'font-size', text.style.fontSize);
   });

@@ -116,7 +116,7 @@ export function createTextControl<
     canContainGuiChildren: false,
   }) as TextControl<Properties, Element>;
 
-  bindTextScaleResize(node, element, () => {
+  bindTextScaleResize(node, () => {
     renderTextSize(element, getNodeProperties(node));
   });
 

@@ -69,10 +69,15 @@ describe('text labels', () => {
     for (const createText of [createTextLabel, createTextButton, createTextInput, createTextArea]) {
       expect(() => createText(patch as never)).toThrow(message);
 
-      const node = createText({ Text: 'Before' });
+      const node = createText({ Text: 'Before', TextSize: 18 });
+      const element = node.unsafeElement;
+      const text = element.querySelector<HTMLElement>('[data-framekit-text]') ?? element;
+
       expect(() => node.setProperties({ ...patch, Rotation: 45 } as never)).toThrow(message);
       expect(node.Text).toBe('Before');
+      expect(node.TextScaled).toBe(false);
       expect(node.Rotation).toBe(0);
+      expect(text.style.fontSize).toBe('18px');
       node.destroy();
     }
   });
@@ -186,17 +191,6 @@ describe('text labels', () => {
     label.TextScaled = false;
 
     expect(text.style.fontSize).toBe('24px');
-  });
-
-  it('rejects invalid TextScaled values without changing the rendered size', () => {
-    const label = createTextLabel({ Text: 'Inventory', TextSize: 18 });
-    const text = label.unsafeElement.querySelector<HTMLElement>('[data-framekit-text]')!;
-
-    expect(() => label.setProperties({ TextScaled: 'yes' } as never)).toThrow(
-      /TextScaled must be a boolean/,
-    );
-    expect(label.TextScaled).toBe(false);
-    expect(text.style.fontSize).toBe('18px');
   });
 });
 
