@@ -1,6 +1,7 @@
 import type { ButtonElement } from '#elements/button-events.js';
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertAllowedValue } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
@@ -105,9 +106,7 @@ export const bindTabs = <Key extends string | number>(
     }
 
     disposed = true;
-    stops.forEach((stop) => stop());
-    restoreRoot();
-    entries.forEach(({ panel }, index) => {
+    const restoreItems = entries.map(({ panel }, index) => () => {
       const original = originals[index]!;
       original.restoreTab();
       original.restorePanel();
@@ -116,9 +115,15 @@ export const bindTabs = <Key extends string | number>(
         panel.Visible = original.visible;
       }
     });
+
+    runCleanups([...stops, restoreRoot, ...restoreItems], 'Multiple tabs cleanups failed.');
   };
 
   const update = (): void => {
+    if (disposed) {
+      return;
+    }
+
     const selected = selectedItem();
     const focusable = selected.tab.Disabled ? entries.find(({ tab }) => !tab.Disabled) : selected;
     const active = element.ownerDocument.activeElement;
@@ -144,70 +149,82 @@ export const bindTabs = <Key extends string | number>(
     }
   };
 
-  element.setAttribute('role', 'tablist');
-  element.setAttribute(
-    'aria-orientation',
-    orientation === 'Horizontal' ? 'horizontal' : 'vertical',
+  return withCleanupOnError(
+    () => {
+      element.setAttribute('role', 'tablist');
+      element.setAttribute(
+        'aria-orientation',
+        orientation === 'Horizontal' ? 'horizontal' : 'vertical',
+      );
+      stops.push(root.onDestroy(dispose));
+
+      for (const { key, tab, panel } of entries) {
+        setAccessibility(tab, { role: 'tab', controls: panel });
+        setAccessibility(panel, { role: 'tabpanel', labelledBy: tab, focusable: true });
+        stops.push(
+          tab.onDestroy(dispose),
+          panel.onDestroy(dispose),
+          tab.onPropertyChanged('Disabled', update),
+          tab.on('click', (event) => {
+            if (!event.defaultPrevented && !tab.Disabled) {
+              options.selection.set(key);
+            }
+          }),
+          tab.on('keydown', (event) => {
+            if (
+              event.defaultPrevented ||
+              event.isComposing ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              tab.Disabled ||
+              event.target !== tab.unsafeElement
+            ) {
+              return;
+            }
+
+            const enabled = entries.filter(({ tab }) => !tab.Disabled);
+            const index = enabled.findIndex((item) => item.tab === tab);
+            const forward = orientation === 'Horizontal' ? 'ArrowRight' : 'ArrowDown';
+            const backward = orientation === 'Horizontal' ? 'ArrowLeft' : 'ArrowUp';
+            let next: TabItem<Key> | undefined;
+
+            if (event.key === forward) {
+              next = enabled[(index + 1) % enabled.length];
+            } else if (event.key === backward) {
+              next = enabled[(index - 1 + enabled.length) % enabled.length];
+            } else if (event.key === 'Home') {
+              next = enabled[0];
+            } else if (event.key === 'End') {
+              next = enabled.at(-1);
+            } else {
+              return;
+            }
+
+            event.preventDefault();
+
+            if (next) {
+              options.selection.set(next.key);
+
+              if (!disposed && options.selection.get() === next.key && !next.tab.Disabled) {
+                next.tab.focus();
+              }
+            }
+          }),
+        );
+      }
+
+      const unwatch = watchOwnedValue(root, options.selection, update);
+
+      if (disposed) {
+        unwatch();
+      } else {
+        stops.push(unwatch);
+      }
+
+      return dispose;
+    },
+    dispose,
+    'Tabs setup and cleanup failed.',
   );
-  stops.push(root.onDestroy(dispose));
-
-  for (const { key, tab, panel } of entries) {
-    setAccessibility(tab, { role: 'tab', controls: panel });
-    setAccessibility(panel, { role: 'tabpanel', labelledBy: tab, focusable: true });
-    stops.push(
-      tab.onDestroy(dispose),
-      panel.onDestroy(dispose),
-      tab.onPropertyChanged('Disabled', update),
-      tab.on('click', (event) => {
-        if (!event.defaultPrevented && !tab.Disabled) {
-          options.selection.set(key);
-        }
-      }),
-      tab.on('keydown', (event) => {
-        if (
-          event.defaultPrevented ||
-          event.isComposing ||
-          event.altKey ||
-          event.ctrlKey ||
-          event.metaKey ||
-          tab.Disabled ||
-          event.target !== tab.unsafeElement
-        ) {
-          return;
-        }
-
-        const enabled = entries.filter(({ tab }) => !tab.Disabled);
-        const index = enabled.findIndex((item) => item.tab === tab);
-        const forward = orientation === 'Horizontal' ? 'ArrowRight' : 'ArrowDown';
-        const backward = orientation === 'Horizontal' ? 'ArrowLeft' : 'ArrowUp';
-        let next: TabItem<Key> | undefined;
-
-        if (event.key === forward) {
-          next = enabled[(index + 1) % enabled.length];
-        } else if (event.key === backward) {
-          next = enabled[(index - 1 + enabled.length) % enabled.length];
-        } else if (event.key === 'Home') {
-          next = enabled[0];
-        } else if (event.key === 'End') {
-          next = enabled.at(-1);
-        } else {
-          return;
-        }
-
-        event.preventDefault();
-
-        if (next) {
-          options.selection.set(next.key);
-
-          if (!disposed) {
-            next.tab.focus();
-          }
-        }
-      }),
-    );
-  }
-
-  stops.push(watchOwnedValue(root, options.selection, update));
-
-  return dispose;
 };

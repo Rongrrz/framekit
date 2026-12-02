@@ -1,3 +1,4 @@
+import { withCleanupOnError } from '#internal/errors.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
@@ -16,8 +17,15 @@ export const watchOwnedValue = <T>(
     throw new Error('Observable value subscription owner has been destroyed.');
   }
 
-  const unsubscribe = value.onChange(listener);
   let disposed = false;
+  let unsubscribe: Unsubscribe | undefined;
+
+  const deliver = (next: T): void => {
+    // The source may already have queued this callback in its current emission.
+    if (!disposed && !owner.isDestroyed()) {
+      listener(next);
+    }
+  };
 
   const dispose = (): void => {
     if (disposed) {
@@ -26,22 +34,29 @@ export const watchOwnedValue = <T>(
 
     disposed = true;
     unregisterDestroy();
-    unsubscribe();
+
+    const stop = unsubscribe;
+    unsubscribe = undefined;
+    stop?.();
   };
 
   const unregisterDestroy = owner.onDestroy(dispose);
 
-  try {
-    listener(value.get());
-  } catch (error) {
-    try {
-      dispose();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Owned value delivery and cleanup failed.');
-    }
+  return withCleanupOnError(
+    () => {
+      const stop = value.onChange(deliver);
 
-    throw error;
-  }
+      if (disposed) {
+        // A custom source can destroy the owner before returning its unsubscribe function.
+        stop();
+      } else {
+        unsubscribe = stop;
+        deliver(value.get());
+      }
 
-  return dispose;
+      return dispose;
+    },
+    dispose,
+    'Owned value delivery and cleanup failed.',
+  );
 };

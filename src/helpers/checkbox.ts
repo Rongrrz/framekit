@@ -1,5 +1,6 @@
 import type { ButtonElement } from '#elements/button-events.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import { assertBoolean } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
@@ -31,33 +32,38 @@ export const bindCheckbox = (
     }
 
     disposed = true;
-    stops.forEach((stop) => stop());
-    restore();
+    runCleanups([...stops, restore], 'Multiple checkbox cleanups failed.');
   };
-
-  element.setAttribute('role', 'checkbox');
 
   const updateDisabled = (): void => {
     element.setAttribute('aria-disabled', String(button.Disabled));
   };
 
-  stops.push(
-    button.onDestroy(dispose),
-    button.onPropertyChanged('Disabled', updateDisabled),
-    button.on('click', (event) => {
-      if (!event.defaultPrevented && !button.Disabled) {
-        checked.update((value) => !value);
-      }
-    }),
-  );
+  return withCleanupOnError(
+    () => {
+      stops.push(button.onDestroy(dispose));
+      element.setAttribute('role', 'checkbox');
 
-  updateDisabled();
-  stops.push(
-    watchOwnedValue(button, checked, (value) => {
-      assertBoolean(value, 'Checked value');
-      element.setAttribute('aria-checked', String(value));
-    }),
-  );
+      stops.push(button.onPropertyChanged('Disabled', updateDisabled));
+      stops.push(
+        button.on('click', (event) => {
+          if (!event.defaultPrevented && !button.Disabled) {
+            checked.update((value) => !value);
+          }
+        }),
+      );
 
-  return dispose;
+      updateDisabled();
+      stops.push(
+        watchOwnedValue(button, checked, (value) => {
+          assertBoolean(value, 'Checked value');
+          element.setAttribute('aria-checked', String(value));
+        }),
+      );
+
+      return dispose;
+    },
+    dispose,
+    'Checkbox setup and cleanup failed.',
+  );
 };

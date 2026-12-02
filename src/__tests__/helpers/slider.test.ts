@@ -134,6 +134,27 @@ it('rejects invalid range, value, or hierarchy before changing the thumb', () =>
   expect(() => bindSlider(track, thumb, { value })).toThrow(/parented/);
 });
 
+it('restores geometry and input state if value subscription fails', () => {
+  const { track, thumb, value } = createSlider();
+  const { AnchorPoint, Position } = thumb;
+  track.unsafeElement.style.setProperty('touch-action', 'manipulation');
+  const source = {
+    ...value,
+    onChange: () => {
+      throw new Error('Subscription failed.');
+    },
+  };
+
+  expect(() => bindSlider(track, thumb, { value: source })).toThrow('Subscription failed.');
+  thumb.unsafeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', cancelable: true }));
+
+  expect(value.get()).toBe(0);
+  expect(thumb.AnchorPoint).toEqual(AnchorPoint);
+  expect(thumb.Position).toEqual(Position);
+  expect(thumb.unsafeElement.hasAttribute('role')).toBe(false);
+  expect(track.unsafeElement.style.getPropertyValue('touch-action')).toBe('manipulation');
+});
+
 it('keeps geometry and semantics current when a property observer changes the value again', () => {
   const { track, thumb, value } = createSlider();
   bindSlider(track, thumb, { value });

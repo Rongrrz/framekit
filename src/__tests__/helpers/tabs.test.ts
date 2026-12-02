@@ -92,18 +92,41 @@ it('rejects duplicate keys, unknown selection, and nested panels before changing
 
 it('honors selection changes made synchronously by panel property observers', () => {
   const { root, items, selection } = createTabs();
+  document.body.append(root.unsafeElement);
   bindTabs(root, items, { selection });
   items[0]!.panel.onPropertyChanged('Visible', (visible) => {
     if (!visible) {
       selection.set('third');
     }
   });
-  selection.set('second');
+  const firstTab = items[0]!.tab.unsafeElement;
+  firstTab.focus();
+  firstTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
+
   expect(selection.get()).toBe('third');
+  expect(document.activeElement).toBe(items[2]!.tab.unsafeElement);
   expect(items.map(({ panel }) => panel.Visible)).toEqual([false, false, true]);
   expect(items.map(({ tab }) => tab.unsafeElement.getAttribute('aria-selected'))).toEqual([
     'false',
     'false',
     'true',
   ]);
+});
+
+it('restores tab relationships and removes handlers if selection subscription fails', () => {
+  const { root, items, selection } = createTabs();
+  const source = {
+    ...selection,
+    onChange: () => {
+      throw new Error('Subscription failed.');
+    },
+  };
+
+  expect(() => bindTabs(root, items, { selection: source })).toThrow('Subscription failed.');
+  items[1]!.tab.unsafeElement.click();
+
+  expect(selection.get()).toBe('first');
+  expect(root.unsafeElement.hasAttribute('role')).toBe(false);
+  expect(items[0]!.tab.unsafeElement.hasAttribute('aria-controls')).toBe(false);
+  expect(items[0]!.panel.unsafeElement.id).toBe('');
 });

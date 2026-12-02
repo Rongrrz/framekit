@@ -67,6 +67,40 @@ describe('owned value subscriptions', () => {
     dispose();
     expect(listener).toHaveBeenCalledOnce();
   });
+
+  it('skips an update when an earlier listener destroys the owner in the same emission', () => {
+    const owner = createFrame();
+    const value = createObservableValue(1);
+    const listener = vi.fn();
+    value.onChange(() => owner.destroy());
+    watchOwnedValue(owner, value, listener);
+
+    value.set(2);
+
+    expect(listener.mock.calls).toEqual([[1]]);
+  });
+
+  it('releases a subscription if the source destroys the owner while subscribing', () => {
+    const owner = createFrame();
+    const value = createObservableValue(1);
+    const listener = vi.fn();
+    const unsubscribe = vi.fn();
+    const source = {
+      get: value.get,
+      onChange: (receive: (next: number) => void) => {
+        unsubscribe.mockImplementation(value.onChange(receive));
+        owner.destroy();
+
+        return unsubscribe;
+      },
+    };
+
+    watchOwnedValue(owner, source, listener)();
+    value.set(2);
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
 });
 
 it('subscribes before immediate delivery so reentrant updates are not lost', () => {

@@ -3,7 +3,7 @@ import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { createRealmAbortController } from '#internal/dom/environment.js';
 import { preserveInlineStyles } from '#internal/dom/styles.js';
-import { runCleanups } from '#internal/errors.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import {
   assertAllowedValue,
   assertFiniteNumber,
@@ -159,112 +159,127 @@ export const bindSlider = (
     }
   };
 
-  element.setAttribute('role', 'slider');
-  element.setAttribute('aria-valuemin', String(min));
-  element.setAttribute('aria-valuemax', String(max));
-  element.setAttribute('aria-orientation', horizontal ? 'horizontal' : 'vertical');
-  trackElement.style.setProperty('touch-action', horizontal ? 'pan-y' : 'pan-x');
-  thumb.AnchorPoint = vector2(0.5, 0.5);
-  updateDisabled();
+  return withCleanupOnError(
+    () => {
+      stops.push(track.onDestroy(dispose), thumb.onDestroy(dispose));
+      element.setAttribute('role', 'slider');
+      element.setAttribute('aria-valuemin', String(min));
+      element.setAttribute('aria-valuemax', String(max));
+      element.setAttribute('aria-orientation', horizontal ? 'horizontal' : 'vertical');
+      trackElement.style.setProperty('touch-action', horizontal ? 'pan-y' : 'pan-x');
+      stops.push(
+        thumb.onPropertyChanged('Disabled', updateDisabled),
+        track.on('pointerdown', (event) => {
+          const target = event.target as Element;
+          const interactive = target.closest(
+            'button, a, input, textarea, select, [contenteditable]',
+          );
 
-  stops.push(
-    track.onDestroy(dispose),
-    thumb.onDestroy(dispose),
-    thumb.onPropertyChanged('Disabled', updateDisabled),
-    track.on('pointerdown', (event) => {
-      const target = event.target as Element;
-      const interactive = target.closest('button, a, input, textarea, select, [contenteditable]');
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            thumb.Disabled ||
+            drag ||
+            (interactive && interactive !== element)
+          ) {
+            return;
+          }
 
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        thumb.Disabled ||
-        drag ||
-        (interactive && interactive !== element)
-      ) {
-        return;
+          event.preventDefault();
+          thumb.focus({ preventScroll: true });
+          thumb.setPointerCapture(event.pointerId);
+
+          const grabbedThumb = element.contains(target);
+          let offset = 0;
+
+          if (grabbedThumb) {
+            const bounds = element.getBoundingClientRect();
+            offset = horizontal
+              ? event.clientX - (bounds.left + bounds.width / 2)
+              : event.clientY - (bounds.top + bounds.height / 2);
+          }
+
+          drag = { id: event.pointerId, offset };
+
+          if (!grabbedThumb) {
+            movePointer(event);
+          }
+        }),
+        thumb.on('pointermove', (event) => {
+          if (drag?.id === event.pointerId) {
+            movePointer(event);
+          }
+        }),
+        thumb.on('pointerup', (event) => {
+          if (drag?.id === event.pointerId) {
+            movePointer(event);
+            cancel();
+          }
+        }),
+        thumb.on('pointercancel', cancelPointer),
+        thumb.on('lostpointercapture', cancelPointer),
+        thumb.on('keydown', (event) => {
+          if (
+            event.defaultPrevented ||
+            event.isComposing ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            thumb.Disabled ||
+            event.target !== element
+          ) {
+            return;
+          }
+
+          const value = options.value.get();
+          let next: number;
+
+          if (event.key === 'Home') {
+            next = min;
+          } else if (event.key === 'End') {
+            next = max;
+          } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            next = min + (Math.floor((value - min) / step + 1e-10) + 1) * step;
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            next = min + (Math.ceil((value - min) / step - 1e-10) - 1) * step;
+          } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+            next = value + (event.key === 'PageUp' ? 10 : -10) * step;
+          } else {
+            return;
+          }
+
+          event.preventDefault();
+          cancel();
+          setValue(next);
+        }),
+      );
+
+      const controller = createRealmAbortController(element);
+      window.addEventListener('blur', cancel, { signal: controller.signal });
+      stops.push(() => controller.abort());
+      updateDisabled();
+      thumb.AnchorPoint = vector2(0.5, 0.5);
+
+      if (disposed) {
+        return dispose;
       }
 
-      event.preventDefault();
-      thumb.focus({ preventScroll: true });
-      thumb.setPointerCapture(event.pointerId);
+      const unwatch = watchOwnedValue(thumb, options.value, (value) => {
+        validateValue(value);
+        const ratio = (value - min) / (max - min);
+        element.setAttribute('aria-valuenow', String(value));
+        thumb.Position = horizontal ? udim2(ratio, 0, 0.5, 0) : udim2(0.5, 0, 1 - ratio, 0);
+      });
 
-      const grabbedThumb = element.contains(target);
-      let offset = 0;
-
-      if (grabbedThumb) {
-        const bounds = element.getBoundingClientRect();
-        offset = horizontal
-          ? event.clientX - (bounds.left + bounds.width / 2)
-          : event.clientY - (bounds.top + bounds.height / 2);
-      }
-
-      drag = { id: event.pointerId, offset };
-
-      if (!grabbedThumb) {
-        movePointer(event);
-      }
-    }),
-    thumb.on('pointermove', (event) => {
-      if (drag?.id === event.pointerId) {
-        movePointer(event);
-      }
-    }),
-    thumb.on('pointerup', (event) => {
-      if (drag?.id === event.pointerId) {
-        movePointer(event);
-        cancel();
-      }
-    }),
-    thumb.on('pointercancel', cancelPointer),
-    thumb.on('lostpointercapture', cancelPointer),
-    thumb.on('keydown', (event) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        thumb.Disabled ||
-        event.target !== element
-      ) {
-        return;
-      }
-
-      const value = options.value.get();
-      let next: number;
-
-      if (event.key === 'Home') {
-        next = min;
-      } else if (event.key === 'End') {
-        next = max;
-      } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
-        next = min + (Math.floor((value - min) / step + 1e-10) + 1) * step;
-      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
-        next = min + (Math.ceil((value - min) / step - 1e-10) - 1) * step;
-      } else if (event.key === 'PageUp' || event.key === 'PageDown') {
-        next = value + (event.key === 'PageUp' ? 10 : -10) * step;
+      if (disposed) {
+        unwatch();
       } else {
-        return;
+        stops.push(unwatch);
       }
 
-      event.preventDefault();
-      cancel();
-      setValue(next);
-    }),
+      return dispose;
+    },
+    dispose,
+    'Slider setup and cleanup failed.',
   );
-
-  const controller = createRealmAbortController(element);
-  window.addEventListener('blur', cancel, { signal: controller.signal });
-  stops.push(() => controller.abort());
-  stops.push(
-    watchOwnedValue(thumb, options.value, (value) => {
-      validateValue(value);
-      const ratio = (value - min) / (max - min);
-      element.setAttribute('aria-valuenow', String(value));
-      thumb.Position = horizontal ? udim2(ratio, 0, 0.5, 0) : udim2(0.5, 0, 1 - ratio, 0);
-    }),
-  );
-
-  return dispose;
 };

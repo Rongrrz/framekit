@@ -41,3 +41,23 @@ it('restores semantics and releases subscriptions without destroying caller cont
   checked.set(true);
   expect(button.unsafeElement.getAttribute('role')).toBe('switch');
 });
+
+it('restores semantics and removes click handling if the source cannot be subscribed', () => {
+  const button = own(createTextButton());
+  button.unsafeElement.setAttribute('role', 'switch');
+  const checked = createObservableValue(false);
+  const source = {
+    ...checked,
+    onChange: () => {
+      throw new Error('Subscription failed.');
+    },
+  };
+
+  expect(() => bindCheckbox(button, source)).toThrow('Subscription failed.');
+  button.unsafeElement.click();
+  button.Disabled = true;
+
+  expect(checked.get()).toBe(false);
+  expect(button.unsafeElement.getAttribute('role')).toBe('switch');
+  expect(button.unsafeElement.hasAttribute('aria-disabled')).toBe(false);
+});

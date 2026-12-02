@@ -24,6 +24,25 @@ export function runCleanups(cleanups: Iterable<() => void>, message: string): vo
   throwCollectedErrors(errors, message);
 }
 
+/** Rolls back partial setup while preserving both the setup and cleanup failures. */
+export function withCleanupOnError<Result>(
+  setup: () => Result,
+  cleanup: () => void,
+  message: string,
+): Result {
+  try {
+    return setup();
+  } catch (error) {
+    try {
+      cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], message);
+    }
+
+    throw error;
+  }
+}
+
 /** Reports an observer failure without changing the outcome of the operation it observed. */
 export function reportObserverError(error: unknown): void {
   const reporter = Reflect.get(globalThis, 'reportError');
