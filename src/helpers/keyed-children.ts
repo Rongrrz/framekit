@@ -91,8 +91,7 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
         node.Parent = parent;
       }
 
-      const owned = new Set([...views.values(), ...next.values()]);
-      const unmanaged = parent.getChildren().filter((child) => !owned.has(child as Node));
+      const unmanaged = parent.getChildren().filter((child) => !identities.has(child as Node));
       const removed = [...views].filter(([key]) => !next.has(key)).map(([, node]) => node);
       parent.reorderChildren([...unmanaged, ...next.values(), ...removed]);
       views = next;
@@ -102,7 +101,9 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
       const errors = [error];
 
       try {
-        destroyViews(created.filter((node) => ![...views.values()].includes(node)));
+        if (views !== next) {
+          destroyViews(created);
+        }
       } catch (cleanupError) {
         errors.push(cleanupError);
       }

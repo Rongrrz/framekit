@@ -84,9 +84,9 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
   let scrollCorrection: Readonly<{ actual: number; desired: number }> | undefined;
 
   const setCanvasSize = (): void => {
-    const height = offsetAt(model.entries.length);
-    content.Size = udim2(1, 0, 0, height);
-    viewport.CanvasSize = udim2(1, 0, 0, height);
+    const size = udim2(1, 0, 0, offsetAt(model.entries.length));
+    content.Size = size;
+    viewport.CanvasSize = size;
   };
 
   const readAnchor = (): Readonly<{ index: number; offset: number }> => {
@@ -172,15 +172,15 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     }
 
     const top = offsetAt(index);
-    const bottom = top + heightAt(index);
+    const height = heightAt(index);
+    const bottom = top + height;
+    const viewportTop = element.scrollTop;
+    const viewportHeight = element.clientHeight;
 
-    if (top < element.scrollTop) {
+    if (top < viewportTop) {
       viewport.CanvasPosition = vector2(0, top);
-    } else if (bottom > element.scrollTop + element.clientHeight) {
-      viewport.CanvasPosition = vector2(
-        0,
-        heightAt(index) > element.clientHeight ? top : bottom - element.clientHeight,
-      );
+    } else if (bottom > viewportTop + viewportHeight) {
+      viewport.CanvasPosition = vector2(0, height > viewportHeight ? top : bottom - viewportHeight);
     }
 
     render();
@@ -188,6 +188,32 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     if (measured) {
       pendingScroll = { key, top: element.scrollTop };
     }
+  };
+
+  const findSurvivingKey = (
+    previous: readonly VirtualListEntry<Item>[],
+    index: number,
+  ): string | number | undefined => {
+    const start = Math.max(0, Math.min(index, previous.length));
+
+    // Prefer a surviving row at or after the old position, then look back.
+    for (let next = start; next < previous.length; next += 1) {
+      const { key } = previous[next]!;
+
+      if (model.indexOf(key) !== undefined) {
+        return key;
+      }
+    }
+
+    for (let next = start - 1; next >= 0; next -= 1) {
+      const { key } = previous[next]!;
+
+      if (model.indexOf(key) !== undefined) {
+        return key;
+      }
+    }
+
+    return undefined;
   };
 
   const updateSource = (items: readonly Item[]): void => {
@@ -201,24 +227,21 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     model.replace(items);
     pendingScroll = undefined;
 
-    const survivor = (from: number): VirtualListEntry<Item> | undefined =>
-      previous.find((entry, index) => index >= from && model.indexOf(entry.key) !== undefined) ??
-      previous.findLast((entry, index) => index < from && model.indexOf(entry.key) !== undefined);
-
-    const anchor = survivor(oldIndex);
-    const nextSelection = survivor(selectedIndex)?.key;
+    const anchor = findSurvivingKey(previous, oldIndex);
+    const nextSelection =
+      selection === undefined ? undefined : findSurvivingKey(previous, selectedIndex);
     setCanvasSize();
 
-    const anchorIndex = anchor
-      ? (model.indexOf(anchor.key) ?? Math.min(oldIndex, model.entries.length - 1))
-      : 0;
+    const anchorIndex =
+      anchor === undefined
+        ? 0
+        : (model.indexOf(anchor) ?? Math.min(oldIndex, model.entries.length - 1));
 
     restoreAnchor(anchorIndex, offset);
 
     if (selection !== undefined && model.indexOf(selection) === undefined) {
-      options.selection.set(
-        nextSelection ?? model.entries[Math.min(selectedIndex, model.entries.length - 1)]?.key,
-      );
+      const fallback = model.entries[Math.min(selectedIndex, model.entries.length - 1)];
+      options.selection.set(nextSelection ?? fallback?.key);
     }
 
     render();
