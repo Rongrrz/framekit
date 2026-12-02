@@ -140,6 +140,25 @@ describe('popovers', () => {
     expect(layer.Enabled).toBe(true);
   });
 
+  it('honors a new hover delay after a click supersedes the first one', () => {
+    const { target, bind } = fixture();
+    const { layer } = bind({ openOn: 'hover', delay: 150 });
+    const trigger = target.unsafeElement;
+    pointer(trigger, 'pointerenter');
+    trigger.click();
+    expect(layer.Enabled).toBe(true);
+
+    vi.advanceTimersByTime(100);
+    trigger.click();
+    pointer(trigger, 'pointerleave');
+    pointer(trigger, 'pointerenter');
+
+    vi.advanceTimersByTime(149);
+    expect(layer.Enabled).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(layer.Enabled).toBe(true);
+  });
+
   it('defaults to click and toggles independently of hover or focus', () => {
     const { target, bind } = fixture();
     const { layer } = bind();

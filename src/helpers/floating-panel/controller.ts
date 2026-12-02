@@ -12,11 +12,10 @@ export type FloatingPanelController = Readonly<{
   targetPointerMove(event: PointerEvent): void;
   targetPointerDown(): void;
   keyboardInput(event: KeyboardEvent): void;
-  targetFocusIn(): void;
+  focusIn(): void;
   focusOut(relatedTarget: EventTarget | null): void;
   panelPointerEnter(): void;
   panelPointerLeave(): void;
-  panelFocusIn(): void;
   togglePinned(): void;
   enterPanel(): void;
   dismiss(): void;
@@ -59,17 +58,23 @@ export const createFloatingPanelController = (
         target.contains(document.activeElement) &&
         document.activeElement?.matches(':focus-visible') === true;
 
-  const active = (): boolean => pinned || (hoverEnabled && (hovered || panelHovered || hasFocus()));
+  const isTriggered = (): boolean =>
+    pinned || (hoverEnabled && (hovered || panelHovered || hasFocus()));
 
-  const hideImmediately = (): void => {
+  const cancelVisibilityTimer = (): void => {
     window.clearTimeout(timer);
     timer = undefined;
+  };
+
+  const hideImmediately = (): void => {
+    cancelVisibilityTimer();
 
     if (frame !== undefined) {
       window.cancelAnimationFrame(frame);
     }
 
     frame = undefined;
+
     motion.cancel();
     portal.hide();
     panelHovered = false;
@@ -133,9 +138,9 @@ export const createFloatingPanelController = (
   };
 
   const show = (): void => {
-    timer = undefined;
+    cancelVisibilityTimer();
 
-    if (disposed || dismissed || !active()) {
+    if (disposed || dismissed || !isTriggered()) {
       return;
     }
 
@@ -160,7 +165,7 @@ export const createFloatingPanelController = (
   };
 
   const hide = (): void => {
-    timer = undefined;
+    cancelVisibilityTimer();
 
     if (!portal.isVisible()) {
       return;
@@ -171,10 +176,11 @@ export const createFloatingPanelController = (
   };
 
   const update = (): void => {
-    window.clearTimeout(timer);
-    timer = undefined;
+    cancelVisibilityTimer();
 
-    if (active() && !dismissed) {
+    const triggered = isTriggered();
+
+    if (triggered && !dismissed) {
       if (portal.isVisible()) {
         if (motion.showing === false) {
           show();
@@ -190,7 +196,7 @@ export const createFloatingPanelController = (
       return;
     }
 
-    if (!active()) {
+    if (!triggered) {
       dismissed = false;
     }
 
@@ -209,9 +215,13 @@ export const createFloatingPanelController = (
   const dismiss = (): void => {
     dismissed = true;
     pinned = false;
-    window.clearTimeout(timer);
-    timer = undefined;
     hide();
+  };
+
+  const pin = (): void => {
+    dismissed = false;
+    pinned = true;
+    show();
   };
 
   const inside = (node: EventTarget | null): boolean =>
@@ -257,7 +267,7 @@ export const createFloatingPanelController = (
       }
     },
 
-    targetFocusIn: (): void => {
+    focusIn: (): void => {
       focused = true;
       update();
     },
@@ -290,31 +300,19 @@ export const createFloatingPanelController = (
       }
     },
 
-    panelFocusIn: (): void => {
-      focused = true;
-      update();
-    },
-
     togglePinned: (): void => {
-      if (pinned && !dismissed) {
+      if (pinned) {
         dismiss();
       } else {
-        dismissed = false;
-        pinned = true;
-        show();
+        pin();
       }
     },
 
-    enterPanel: (): void => {
-      dismissed = false;
-      pinned = true;
-      show();
-    },
-
+    enterPanel: pin,
     dismiss,
     inside,
     isVisible: portal.isVisible,
-    shouldHandleEscape: (): boolean => active() || portal.isVisible() || timer !== undefined,
+    shouldHandleEscape: (): boolean => isTriggered() || portal.isVisible() || timer !== undefined,
 
     start: (): void => {
       if (hasFocus() && hoverEnabled) {

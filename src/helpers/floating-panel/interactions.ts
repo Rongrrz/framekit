@@ -33,7 +33,7 @@ export const connectFloatingPanelInteractions = (
   target.addEventListener('pointerenter', controller.targetPointerEnter, listenerOptions);
   target.addEventListener('pointerleave', controller.targetPointerLeave, listenerOptions);
   target.addEventListener('pointermove', controller.targetPointerMove, listenerOptions);
-  target.addEventListener('focusin', controller.targetFocusIn, listenerOptions);
+  target.addEventListener('focusin', controller.focusIn, listenerOptions);
   target.addEventListener(
     'focusout',
     (event) => controller.focusOut(event.relatedTarget),
@@ -45,7 +45,7 @@ export const connectFloatingPanelInteractions = (
   if (!popover) {
     target.addEventListener('pointerdown', controller.targetPointerDown, listenerOptions);
   } else {
-    panel.addEventListener('focusin', controller.panelFocusIn, listenerOptions);
+    panel.addEventListener('focusin', controller.focusIn, listenerOptions);
     panel.addEventListener(
       'focusout',
       (event) => controller.focusOut(event.relatedTarget),
@@ -127,7 +127,7 @@ export const connectFloatingPanelInteractions = (
       if (
         event.defaultPrevented ||
         event.key !== 'Escape' ||
-        [...controllers].filter((candidate) => candidate.shouldHandleEscape()).at(-1) !== controller
+        [...controllers].findLast((candidate) => candidate.shouldHandleEscape()) !== controller
       ) {
         return;
       }
