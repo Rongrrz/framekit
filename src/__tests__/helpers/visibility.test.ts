@@ -49,6 +49,41 @@ it('fades the complete subtree, reverses from the current value, and releases th
   expect(child.BackgroundTransparency).toBe(0.4);
 });
 
+it('keeps the latest visibility when showing the group triggers a synchronous hide', () => {
+  const group = track(createCanvasGroup());
+  const visible = createObservableValue(false);
+  bindVisibility(group, visible, { duration: 1 });
+  group.onPropertyChanged('Visible', (shown) => {
+    if (shown) {
+      visible.set(false);
+    }
+  });
+
+  visible.set(true);
+  advance(1000);
+
+  expect(visible.get()).toBe(false);
+  expect(group.Visible).toBe(false);
+  expect(group.GroupTransparency).toBe(1);
+  expect(group.unsafeElement.inert).toBe(true);
+});
+
+it('uses the current source value when an earlier listener reverses an update', () => {
+  const group = track(createCanvasGroup());
+  const visible = createObservableValue(false);
+  visible.onChange((shown) => {
+    if (shown) {
+      visible.set(false);
+    }
+  });
+  bindVisibility(group, visible, { duration: 0 });
+
+  visible.set(true);
+
+  expect(group.Visible).toBe(false);
+  expect(group.unsafeElement.inert).toBe(true);
+});
+
 it('restores caller state and ignores stale disposal after replacing a binding', () => {
   const group = track(createCanvasGroup({ GroupTransparency: 0.4 }));
   group.unsafeElement.setAttribute('aria-hidden', 'false');
