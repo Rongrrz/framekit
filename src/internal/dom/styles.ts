@@ -19,6 +19,28 @@ const stylesByElement = new WeakMap<HTMLElement, ElementStyleState>();
 // Derived layers are replaced as a whole, so unused layers can share one immutable record.
 const emptyStyles: StyleValues = Object.freeze(Object.create(null) as Record<string, string>);
 
+/** Saves inline styles and their priorities for a binding that temporarily owns them. */
+export function preserveInlineStyles(
+  element: HTMLElement,
+  properties: readonly string[],
+): () => void {
+  const styles = properties.map((property) => ({
+    property,
+    value: element.style.getPropertyValue(property),
+    priority: element.style.getPropertyPriority(property),
+  }));
+
+  return () => {
+    for (const { property, value, priority } of styles) {
+      if (value) {
+        element.style.setProperty(property, value, priority);
+      } else {
+        element.style.removeProperty(property);
+      }
+    }
+  };
+}
+
 /** Captures detached default styles, then creates elements with independent override records. */
 export function createStyledElementFactory<Element extends HTMLElement>(
   template: Element,

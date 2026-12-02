@@ -1,9 +1,12 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { preserveInlineStyles } from '#internal/dom/styles.js';
+import { runCleanups } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertNonNegativeFinite } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
-import { udim2 } from '#values/udim.js';
+
+import { createDragGeometry, type DragGeometry } from './drag-resize-geometry.js';
 
 /** The edge or corner moved by a resize handle. */
 export type ResizeEdge =
@@ -31,16 +34,6 @@ export type ResizeOptions = Readonly<{
   inset?: number;
 }>;
 
-type Rectangle = Readonly<{ left: number; top: number; width: number; height: number }>;
-
-type Geometry = Readonly<{
-  rectangle: Rectangle;
-  position: GuiObject['Position'];
-  size: GuiObject['Size'];
-  scaleX: number;
-  scaleY: number;
-}>;
-
 const resizeCursors: Record<ResizeEdge, string> = {
   Left: 'ew-resize',
   Right: 'ew-resize',
@@ -51,9 +44,6 @@ const resizeCursors: Record<ResizeEdge, string> = {
   TopRight: 'nesw-resize',
   BottomLeft: 'nesw-resize',
 };
-
-const clamp = (value: number, min: number, max: number): number =>
-  Math.max(min, Math.min(value, Math.max(min, max)));
 
 /**
  * Moves a freely positioned, unrotated GUI with pointer capture or arrow keys (Shift for fine steps).
@@ -101,146 +91,17 @@ const bindGeometry = (
 
   const element = handle.unsafeElement;
   const restoreAttributes = preserveAttributes(element, ['tabindex']);
-  const savedStyles = ['touch-action', 'user-select', 'cursor'].map((property) => ({
-    property,
-    value: element.style.getPropertyValue(property),
-    priority: element.style.getPropertyPriority(property),
-  }));
+  const restoreStyles = preserveInlineStyles(element, ['touch-action', 'user-select', 'cursor']);
   const cursor = edge === 'Move' ? 'move' : resizeCursors[edge];
   element.style.touchAction = 'none';
   element.style.userSelect = 'none';
   element.style.cursor = cursor;
   element.tabIndex = 0;
 
-  let drag: Readonly<{ id: number; x: number; y: number; geometry: Geometry }> | undefined;
+  const { read, change } = createDragGeometry(target, window, edge, inset, options.bounds);
+  let drag: Readonly<{ id: number; x: number; y: number; geometry: DragGeometry }> | undefined;
   let disposed = false;
   const stops: Unsubscribe[] = [];
-
-  const read = (): Geometry | undefined => {
-    // Layout and rotation own placement differently; never silently fight those owners.
-    if (
-      target.Rotation !== 0 ||
-      target.Parent?.getChildren().some(
-        (node) => node.isA('UIListLayout') || node.isA('UIGridLayout'),
-      )
-    ) {
-      return undefined;
-    }
-
-    const rectangle = target.unsafeElement.getBoundingClientRect();
-
-    if (!rectangle.width || !rectangle.height) {
-      return undefined;
-    }
-
-    const style = window.getComputedStyle(target.unsafeElement);
-
-    return {
-      rectangle,
-      position: target.Position,
-      size: target.Size,
-      scaleX: rectangle.width / (parseFloat(style.width) || rectangle.width),
-      scaleY: rectangle.height / (parseFloat(style.height) || rectangle.height),
-    };
-  };
-
-  const change = (start: Geometry, dx: number, dy: number, extreme?: 'Home' | 'End'): void => {
-    const bounds = options.bounds?.unsafeElement.getBoundingClientRect() ?? {
-      left: 0,
-      top: 0,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    };
-    const left = bounds.left + inset;
-    const top = bounds.top + inset;
-    const right = bounds.left + bounds.width - inset;
-    const bottom = bounds.top + bounds.height - inset;
-    const original = start.rectangle;
-    let rectangle: Rectangle;
-
-    if (edge === 'Move') {
-      rectangle = {
-        width: original.width,
-        height: original.height,
-        left: clamp(original.left + dx, left, right - original.width),
-        top: clamp(original.top + dy, top, bottom - original.height),
-      };
-    } else {
-      if (target.AutomaticSize !== 'None') {
-        return;
-      }
-
-      const constraint = target.getChildren().find((node) => node.isA('UISizeConstraint'));
-      const west = edge.includes('Left');
-      const north = edge.includes('Top');
-      const x = west || edge.includes('Right');
-      const y = north || edge.includes('Bottom');
-      const maximumWidth = Math.max(
-        0,
-        west ? original.left + original.width - left : right - original.left,
-      );
-      const maximumHeight = Math.max(
-        0,
-        north ? original.top + original.height - top : bottom - original.top,
-      );
-      const maxWidth = Math.min(
-        maximumWidth,
-        (constraint?.MaxSize.X ?? Number.MAX_SAFE_INTEGER) * start.scaleX,
-      );
-      const maxHeight = Math.min(
-        maximumHeight,
-        (constraint?.MaxSize.Y ?? Number.MAX_SAFE_INTEGER) * start.scaleY,
-      );
-      const minWidth = Math.min(maxWidth, (constraint?.MinSize.X ?? 0) * start.scaleX);
-      const minHeight = Math.min(maxHeight, (constraint?.MinSize.Y ?? 0) * start.scaleY);
-      const preferredWidth =
-        extreme === 'Home'
-          ? minWidth
-          : extreme === 'End'
-            ? maxWidth
-            : original.width + (west ? -dx : dx);
-      const preferredHeight =
-        extreme === 'Home'
-          ? minHeight
-          : extreme === 'End'
-            ? maxHeight
-            : original.height + (north ? -dy : dy);
-      const width = x ? clamp(preferredWidth, minWidth, maxWidth) : original.width;
-      const height = y ? clamp(preferredHeight, minHeight, maxHeight) : original.height;
-
-      rectangle = {
-        left: west ? original.left + original.width - width : original.left,
-        top: north ? original.top + original.height - height : original.top,
-        width,
-        height,
-      };
-    }
-
-    const dw = (rectangle.width - original.width) / start.scaleX;
-    const dh = (rectangle.height - original.height) / start.scaleY;
-    target.setProperties({
-      Position: udim2(
-        start.position.X.Scale,
-        start.position.X.Offset +
-          (rectangle.left - original.left) / start.scaleX +
-          target.AnchorPoint.X * dw,
-        start.position.Y.Scale,
-        start.position.Y.Offset +
-          (rectangle.top - original.top) / start.scaleY +
-          target.AnchorPoint.Y * dh,
-      ),
-      ...(edge === 'Move'
-        ? {}
-        : {
-            Size: udim2(
-              start.size.X.Scale,
-              start.size.X.Offset + dw,
-              start.size.Y.Scale,
-              start.size.Y.Offset + dh,
-            ),
-          }),
-    });
-  };
 
   const cancel = (): void => {
     const current = drag;
@@ -251,39 +112,44 @@ const bindGeometry = (
     }
   };
 
+  const finishPointer = (event: PointerEvent): void => {
+    if (drag?.id === event.pointerId) {
+      cancel();
+    }
+  };
+
   const dispose = (): void => {
     if (disposed) {
       return;
     }
 
     disposed = true;
-    cancel();
-
-    for (const stop of stops) {
-      stop();
-    }
-
-    restoreAttributes();
-
-    for (const { property, value, priority } of savedStyles) {
-      if (value) {
-        element.style.setProperty(property, value, priority);
-      } else {
-        element.style.removeProperty(property);
-      }
-    }
+    runCleanups(
+      [cancel, ...stops, restoreAttributes, restoreStyles],
+      'Multiple drag or resize cleanups failed.',
+    );
   };
 
-  stops.push(
-    target.onDestroy(dispose),
-    handle === target ? () => {} : handle.onDestroy(dispose),
-    handle.on('pointerdown', (event) => {
-      const child = (event.target as Element).closest(
-        'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"])',
-      );
+  stops.push(target.onDestroy(dispose));
 
-      if (event.defaultPrevented || event.button !== 0 || drag || (child && child !== element)) {
+  if (handle !== target) {
+    stops.push(handle.onDestroy(dispose));
+  }
+
+  stops.push(
+    handle.on('pointerdown', (event) => {
+      if (event.defaultPrevented || event.button !== 0 || drag) {
         return;
+      }
+
+      if (event.target instanceof window.Element) {
+        const control = event.target.closest(
+          'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"])',
+        );
+
+        if (control && control !== element) {
+          return;
+        }
       }
 
       const geometry = read();
@@ -304,23 +170,9 @@ const bindGeometry = (
       }
     }),
 
-    handle.on('pointerup', (event) => {
-      if (drag?.id === event.pointerId) {
-        cancel();
-      }
-    }),
-
-    handle.on('pointercancel', (event) => {
-      if (drag?.id === event.pointerId) {
-        cancel();
-      }
-    }),
-
-    handle.on('lostpointercapture', (event) => {
-      if (drag?.id === event.pointerId) {
-        cancel();
-      }
-    }),
+    handle.on('pointerup', finishPointer),
+    handle.on('pointercancel', finishPointer),
+    handle.on('lostpointercapture', finishPointer),
 
     handle.on('keydown', (event) => {
       if (

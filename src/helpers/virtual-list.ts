@@ -2,6 +2,7 @@ import { createFrame } from '#elements/frame.js';
 import type { GuiObject } from '#elements/gui-object.js';
 import type { ScrollingFrame } from '#elements/scrolling-frame.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { preserveInlineStyles } from '#internal/dom/styles.js';
 import { runCleanups } from '#internal/errors.js';
 import { assertNonNegativeFinite, assertInteger } from '#internal/validation.js';
 import type { ObservableValue, ReadonlyObservableValue } from '#state/value.js';
@@ -69,8 +70,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     'tabindex',
     'aria-activedescendant',
   ]);
-  const originalOverflowAnchor = element.style.getPropertyValue('overflow-anchor');
-  const originalOverflowAnchorPriority = element.style.getPropertyPriority('overflow-anchor');
+  const restoreOverflowAnchor = preserveInlineStyles(element, ['overflow-anchor']);
 
   const content = createFrame(
     { Name: 'VirtualListContent', BackgroundTransparency: 1 },
@@ -272,18 +272,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
           }
         },
 
-        () => {
-          if (originalOverflowAnchor) {
-            element.style.setProperty(
-              'overflow-anchor',
-              originalOverflowAnchor,
-              originalOverflowAnchorPriority,
-            );
-          } else {
-            element.style.removeProperty('overflow-anchor');
-          }
-        },
-
+        restoreOverflowAnchor,
         restoreAttributes,
       ],
       'Multiple virtual list cleanups failed.',
