@@ -93,21 +93,14 @@ const resolveKeyboardScrollIntent = (event: KeyboardEvent): KeyboardScrollIntent
 const findScrollingAncestor = (
   node: ScrollingFrame,
   axis: ScrollAxis,
-): ScrollingFrame | undefined => findScrollingAncestorFrom(node.Parent, axis);
-
-const findScrollingAncestorFrom = (
-  node: ScrollingFrame['Parent'],
-  axis: ScrollAxis,
 ): ScrollingFrame | undefined => {
-  if (!node) {
-    return undefined;
+  for (let ancestor = node.Parent; ancestor; ancestor = ancestor.Parent) {
+    if (ancestor.isA('ScrollingFrame') && acceptsScrollAxis(ancestor, axis)) {
+      return ancestor;
+    }
   }
 
-  if (node.isA('ScrollingFrame') && acceptsScrollAxis(node, axis)) {
-    return node;
-  }
-
-  return findScrollingAncestorFrom(node.Parent, axis);
+  return undefined;
 };
 
 const acceptsScrollAxis = (node: ScrollingFrame, axis: ScrollAxis): boolean => {

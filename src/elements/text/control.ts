@@ -52,7 +52,7 @@ export type TextControlProperties = GuiObjectProperties &
     AutoComplete: string;
   };
 
-export type NativeTextControl = HTMLInputElement | HTMLTextAreaElement;
+type NativeTextControl = HTMLInputElement | HTMLTextAreaElement;
 
 export type TextControl<
   Properties extends TextControlProperties,
@@ -190,6 +190,7 @@ function renderTextControlProperties<Properties extends TextControlProperties>(
 
   if (changedProperties.has('Disabled')) {
     element.disabled = properties.Disabled;
+    element.style.cursor = properties.Disabled ? 'not-allowed' : 'text';
   }
 
   if (changedProperties.has('ReadOnly')) {
@@ -206,10 +207,6 @@ function renderTextControlProperties<Properties extends TextControlProperties>(
 
   if (changedProperties.has('AutoComplete')) {
     setOptionalAttribute(element, 'autocomplete', properties.AutoComplete);
-  }
-
-  if (changedProperties.has('Disabled')) {
-    element.style.cursor = properties.Disabled ? 'not-allowed' : 'text';
   }
 
   if (changedProperties.has('TextYAlignment')) {

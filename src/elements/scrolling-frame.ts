@@ -20,11 +20,7 @@ import {
   createGuiObjectNode,
   type GuiObjectProperties,
 } from './gui-object.js';
-import {
-  createCanvasPositionSync,
-  isCanvasAxisAutomatic,
-  resolveScrollbarWidth,
-} from './scrolling-frame/canvas.js';
+import { connectCanvasScrolling, renderCanvasPosition } from './scrolling-frame/canvas-position.js';
 import { connectKeyboardScrolling } from './scrolling-frame/keyboard.js';
 
 /** Axes on which a scrolling frame accepts native scrolling. */
@@ -97,10 +93,9 @@ const scrollingFrameMethodTable = {
   scrollBy(this: ScrollingFrame, offset: Vector2): void {
     getActiveNodeState(this);
     assertVector2(offset, 'offset');
-    this.CanvasPosition = vector2(
-      this.CanvasPosition.X + offset.X,
-      this.CanvasPosition.Y + offset.Y,
-    );
+
+    const position = this.CanvasPosition;
+    this.CanvasPosition = vector2(position.X + offset.X, position.Y + offset.Y);
   },
 };
 
@@ -150,8 +145,6 @@ export function createScrollingFrame(
   element.append(canvasBounds);
   element.tabIndex = 0;
   installFrameKitStyles({ ownerDocument });
-
-  const canvasPositionSync = createCanvasPositionSync(element);
 
   const node = createGuiObjectNode<ScrollingFrameProperties>({
     className: 'ScrollingFrame',
@@ -231,7 +224,7 @@ export function createScrollingFrame(
       }
 
       if (changedProperties.has('CanvasPosition')) {
-        const acceptedPosition = canvasPositionSync.render(properties.CanvasPosition);
+        const acceptedPosition = renderCanvasPosition(element, properties.CanvasPosition);
 
         if (acceptedPosition) {
           return { CanvasPosition: acceptedPosition };
@@ -243,11 +236,22 @@ export function createScrollingFrame(
     validateProperties: validateScrollingFrameProperties,
   }) as ScrollingFrame;
 
-  canvasPositionSync.connect(node);
+  connectCanvasScrolling(node);
   connectKeyboardScrolling(node);
 
   return node;
 }
+
+const isCanvasAxisAutomatic = (size: AutomaticSize, axis: 'X' | 'Y'): boolean =>
+  size === axis || size === 'XY';
+
+const resolveScrollbarWidth = (thickness: number): string => {
+  if (thickness === 0) {
+    return 'none';
+  }
+
+  return thickness <= 8 ? 'thin' : 'auto';
+};
 
 function validateScrollingFrameProperties(properties: Readonly<ScrollingFrameProperties>): void {
   assertAllowedValue(properties.ScrollingDirection, scrollingDirections, 'ScrollingDirection');
