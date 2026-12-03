@@ -1,9 +1,13 @@
-import { createRealmAbortController, getTreeActiveElement } from '#internal/dom/environment.js';
+import {
+  createRealmAbortController,
+  getEventOrigin,
+  getTreeActiveElement,
+} from '#internal/dom/environment.js';
 import { withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { createSignalEmitter, readonlySignal, type Signal } from '#state/signal.js';
 
-import { getEventOrigin, isTextEntry } from './composite-keyboard.js';
+import { isTextEntry } from './composite-keyboard.js';
 
 /** Document-wide keyboard input, owned by an application or feature root. */
 export type UserInputService = Readonly<{

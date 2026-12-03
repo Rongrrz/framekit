@@ -1,19 +1,14 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
-import { getTreeActiveElement } from '#internal/dom/environment.js';
+import { getEventOrigin, getTreeActiveElement } from '#internal/dom/environment.js';
 import { installFrameKitShadowStyles, installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
 import type { Vector2 } from '#values/vector2.js';
 
-import {
-  canHandleCompositeKey,
-  createTypeahead,
-  getEventOrigin,
-  isTextEntry,
-} from './composite-keyboard.js';
+import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
 
 /** A single-level command menu using the browser's nonmodal popover top layer. */
 export type MenuController = Readonly<{

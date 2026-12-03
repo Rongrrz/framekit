@@ -1,16 +1,11 @@
 import { preserveAttributes } from '#internal/dom/attributes.js';
-import { getTreeActiveElement } from '#internal/dom/environment.js';
+import { getEventOrigin, getTreeActiveElement } from '#internal/dom/environment.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
 
-import {
-  canHandleCompositeKey,
-  createTypeahead,
-  getEventOrigin,
-  isTextEntry,
-} from './composite-keyboard.js';
+import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
 import { watchCurrentValue } from './owned-value.js';
 
 /** One visible row in a depth-first tree. Collapsed descendants are omitted by the caller. */

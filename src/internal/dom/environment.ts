@@ -24,3 +24,8 @@ export function getTreeActiveElement(element: Element): Element | null {
 
   return 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : null;
 }
+
+/** Reads the first event-path target available to the current listener. */
+export function getEventOrigin(event: Event): EventTarget | null {
+  return event.composedPath()[0] ?? event.target;
+}

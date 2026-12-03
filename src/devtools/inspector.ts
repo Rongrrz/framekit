@@ -1,5 +1,6 @@
 import { createScreenGui, type ScreenGui } from '#elements/screen-gui.js';
-import { getEventOrigin, isTextEntry } from '#helpers/composite-keyboard.js';
+import { isTextEntry } from '#helpers/composite-keyboard.js';
+import { getEventOrigin } from '#internal/dom/environment.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 import { udim2, udim2FromOffset } from '#values/udim.js';
 

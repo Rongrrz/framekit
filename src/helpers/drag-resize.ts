@@ -1,5 +1,6 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { getEventOrigin } from '#internal/dom/environment.js';
 import { preserveInlineStyles } from '#internal/dom/styles.js';
 import { runCleanups } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
@@ -142,8 +143,10 @@ const bindGeometry = (
         return;
       }
 
-      if (event.target instanceof window.Element) {
-        const control = event.target.closest(
+      const origin = getEventOrigin(event);
+
+      if (origin instanceof window.Element) {
+        const control = origin.closest(
           'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"])',
         );
 
@@ -182,7 +185,7 @@ const bindGeometry = (
     handle.on('keydown', (event) => {
       if (
         event.defaultPrevented ||
-        event.target !== element ||
+        getEventOrigin(event) !== element ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||

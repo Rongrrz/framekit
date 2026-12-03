@@ -1,6 +1,4 @@
-/** Reads the first event-path target available to the current listener. */
-export const getEventOrigin = (event: Event): EventTarget | null =>
-  event.composedPath()[0] ?? event.target;
+import { getEventOrigin } from '#internal/dom/environment.js';
 
 /** Native text editing keeps its keyboard behavior inside composite controls. */
 export const isTextEntry = (target: EventTarget | null): boolean => {

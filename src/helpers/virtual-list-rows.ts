@@ -1,11 +1,12 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import type { ScrollingFrame } from '#elements/scrolling-frame.js';
 import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
+import { getEventOrigin } from '#internal/dom/environment.js';
 import { createSignalEmitter } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 
-import { getEventOrigin, isTextEntry } from './composite-keyboard.js';
+import { isTextEntry } from './composite-keyboard.js';
 import { bindOwnedChildren, type KeyedChildrenOptions } from './keyed-children.js';
 import type { RowObserver } from './virtual-list-measurement.js';
 import type { VirtualListModel, VirtualListEntry } from './virtual-list-model.js';

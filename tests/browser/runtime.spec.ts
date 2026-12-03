@@ -161,6 +161,40 @@ test('writes CanvasPosition immediately when host CSS enables smooth scrolling',
   });
 });
 
+test('a scrolling frame leaves arrow keys with an editor inside its shadow root', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const { createScreenGui, createScrollingFrame, createTextInput, udim2FromOffset } =
+      window.framekit;
+    const gui = createScreenGui();
+    const viewport = createScrollingFrame({
+      Size: udim2FromOffset(180, 120),
+      CanvasSize: udim2FromOffset(500, 120),
+      ScrollingDirection: 'X',
+    });
+    viewport.unsafeElement.id = 'editor-scroll-host';
+    viewport.Parent = gui;
+    const field = createTextInput({ AccessibleLabel: 'Scroll editor', Text: 'abc' });
+    field.Parent = viewport;
+    const shadow = viewport.unsafeElement.attachShadow({ mode: 'open' });
+    shadow.append(field.unsafeElement, document.createElement('slot'));
+    gui.mount('#root');
+    field.focus();
+    field.unsafeElement.setSelectionRange(0, 0);
+  });
+
+  const viewport = page.locator('#editor-scroll-host');
+  const field = page.getByRole('textbox', { name: 'Scroll editor' });
+  await page.keyboard.press('ArrowRight');
+  expect(await field.evaluate((node: HTMLInputElement) => node.selectionStart)).toBe(1);
+  expect(await viewport.evaluate((node) => node.scrollLeft)).toBe(0);
+
+  await viewport.focus();
+  await page.keyboard.press('ArrowRight');
+  expect(await viewport.evaluate((node) => node.scrollLeft)).toBe(40);
+});
+
 for (const sizing of ['intrinsic', 'explicit'] as const) {
   test(`uses the native horizontal range for RTL keyboard scrolling with an ${sizing} canvas`, async ({
     page,
@@ -362,6 +396,38 @@ test('captures dragging pointers outside the element bounds', async ({ page }) =
   await page.mouse.move(250, 20);
   await expect(page.locator('#drag')).toHaveAttribute('data-last-x', '250');
   await page.mouse.up();
+});
+
+test('an editor inside a drag handle keeps native pointer and arrow-key behavior', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const { bindDraggable, createScreenGui, createFrame, createTextInput, udim2FromOffset } =
+      window.framekit;
+    const gui = createScreenGui();
+    const handle = createFrame({ Size: udim2FromOffset(200, 100) });
+    handle.unsafeElement.id = 'editor-drag-host';
+    handle.Parent = gui;
+    const field = createTextInput({ AccessibleLabel: 'Drag editor', Text: 'abc' });
+    field.Parent = handle;
+    handle.unsafeElement.attachShadow({ mode: 'open' }).append(field.unsafeElement);
+    bindDraggable(handle);
+    gui.mount('#root');
+  });
+
+  const handle = page.locator('#editor-drag-host');
+  const field = page.getByRole('textbox', { name: 'Drag editor' });
+  const initial = await handle.boundingBox();
+  await field.click();
+  await expect(field).toBeFocused();
+  await field.evaluate((node: HTMLInputElement) => node.setSelectionRange(0, 0));
+  await page.keyboard.press('ArrowRight');
+  expect(await field.evaluate((node: HTMLInputElement) => node.selectionStart)).toBe(1);
+  expect(await handle.boundingBox()).toEqual(initial);
+
+  await handle.focus();
+  await page.keyboard.press('ArrowRight');
+  expect((await handle.boundingBox())!.x).toBe(initial!.x + 24);
 });
 
 for (const { nativeMove, shadow } of [

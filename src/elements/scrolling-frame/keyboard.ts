@@ -1,4 +1,4 @@
-import { createRealmAbortController } from '#internal/dom/environment.js';
+import { createRealmAbortController, getEventOrigin } from '#internal/dom/environment.js';
 import * as lifecycle from '#internal/runtime/systems/lifecycle.js';
 import { vector2 } from '#values/vector2.js';
 
@@ -23,7 +23,7 @@ export const connectKeyboardScrolling = (node: ScrollingFrame): void => {
 
 const handleKeyboardScroll = (node: ScrollingFrame, event: KeyboardEvent): void => {
   if (
-    event.target !== node.unsafeElement ||
+    getEventOrigin(event) !== node.unsafeElement ||
     event.defaultPrevented ||
     event.altKey ||
     event.ctrlKey ||

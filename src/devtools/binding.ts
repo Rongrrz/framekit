@@ -1,4 +1,5 @@
-import { getEventOrigin, isTextEntry } from '#helpers/composite-keyboard.js';
+import { isTextEntry } from '#helpers/composite-keyboard.js';
+import { getEventOrigin } from '#internal/dom/environment.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 
 import { createRuntimeInspector, type RuntimeInspector } from './inspector.js';
