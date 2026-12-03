@@ -1,4 +1,4 @@
-import { runCleanups, throwCollectedErrors } from '#internal/errors.js';
+import { runCleanups, throwCollectedErrors, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 import type { Unsubscribe } from '#state/signal.js';
@@ -27,7 +27,7 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
   let views = new Map<string | number, Node>();
   let disposed = false;
   let updating = false;
-  let pending: readonly Item[] | undefined;
+  let updateQueued = false;
   let stopWatching: Unsubscribe = () => undefined;
 
   const dispose = (): void => {
@@ -36,7 +36,7 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
     }
 
     disposed = true;
-    pending = undefined;
+    updateQueued = false;
 
     const owned = [...views.values()];
     views.clear();
@@ -112,43 +112,55 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
     }
   };
 
-  const update = (items: readonly Item[]): void => {
-    pending = items;
+  const update = (): void => {
+    if (disposed) {
+      return;
+    }
 
-    if (updating || disposed) {
+    updateQueued = true;
+
+    if (updating) {
       return;
     }
 
     updating = true;
+    const errors: unknown[] = [];
 
     try {
-      while (pending && !disposed) {
-        const next = pending;
-        pending = undefined;
-        reconcile(next);
+      while (updateQueued && !disposed) {
+        updateQueued = false;
+
+        try {
+          // A synchronous observer may already have replaced the value from this emission.
+          const items = source.get();
+
+          if (!disposed) {
+            reconcile(items);
+          }
+        } catch (error) {
+          errors.push(error);
+        }
       }
     } finally {
       updating = false;
     }
+
+    throwCollectedErrors(errors, 'Multiple keyed children updates failed.');
   };
 
-  try {
-    stopWatching = watchOwnedValue(parent, source, update);
+  return withCleanupOnError(
+    () => {
+      stopWatching = watchOwnedValue(parent, source, update);
 
-    if (disposed) {
-      stopWatching();
-    }
-  } catch (error) {
-    try {
-      dispose();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Keyed children setup and cleanup failed.');
-    }
+      if (disposed) {
+        stopWatching();
+      }
 
-    throw error;
-  }
-
-  return dispose;
+      return dispose;
+    },
+    dispose,
+    'Keyed children setup and cleanup failed.',
+  );
 };
 
 /** Checks ownership before a collection adds attributes, listeners, or cleanup to a view. */

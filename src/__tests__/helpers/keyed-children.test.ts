@@ -149,3 +149,46 @@ it('processes source changes made during reconciliation and cleans up with the p
   source.set([3]);
   expect(create).toHaveBeenCalledTimes(2);
 });
+
+it('applies the latest collection after a failing update queues a replacement', () => {
+  const parent = createFrame();
+  const source = createObservableValue<readonly number[]>([1]);
+  const failure = new Error('View update failed.');
+  const reportError = vi.fn();
+  vi.stubGlobal('reportError', reportError);
+  bindKeyedChildren(parent, source, {
+    key: (id) => id,
+    create: (id) => createFrame({ Name: String(id) }),
+    update: (_node, id) => {
+      if (id === 2) {
+        source.set([3]);
+        throw failure;
+      }
+    },
+  });
+
+  source.set([2]);
+
+  expect(reportError).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(parent.getChildren().map((child) => child.Name)).toEqual(['3']);
+  parent.destroy();
+});
+
+it('does not replace the current collection with a superseded source emission', () => {
+  const parent = createFrame();
+  const source = createObservableValue<readonly number[]>([1]);
+  source.onChange(([id]) => {
+    if (id === 2) {
+      source.set([3]);
+    }
+  });
+  bindKeyedChildren(parent, source, {
+    key: (id) => id,
+    create: (id) => createFrame({ Name: String(id) }),
+  });
+
+  source.set([2]);
+
+  expect(parent.getChildren().map((child) => child.Name)).toEqual(['3']);
+  parent.destroy();
+});
