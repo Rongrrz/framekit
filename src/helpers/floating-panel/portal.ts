@@ -1,6 +1,7 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { createScreenGui } from '#elements/screen-gui.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
 import { preserveInlineStyles, removeStyle, setStyle } from '#internal/dom/styles.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
@@ -11,8 +12,6 @@ import type { PanelOptions } from './types.js';
 
 const interactiveContent =
   'button, input, select, textarea, a[href], [tabindex], [contenteditable]:not([contenteditable="false"])';
-
-let nextPanelId = 0;
 
 export type FloatingPanelPortal = Readonly<{
   target: HTMLElement;
@@ -58,7 +57,7 @@ export const createFloatingPanelPortal = (
     throw new TypeError('Tooltip content must be non-interactive.');
   }
 
-  if (panel.id && document.getElementById(panel.id)) {
+  if (panel.id && !canReferenceElementId(document.documentElement, panel)) {
     throw new Error('Floating panel content must have a unique id.');
   }
 
@@ -72,7 +71,7 @@ export const createFloatingPanelPortal = (
   const restorePanelAttributes = preserveAttributes(panel, ['id', 'role']);
   const restorePanelStyles = preserveInlineStyles(panel, ['pointer-events']);
   const restoreExpanded = preserveAttributes(element, ['aria-expanded']);
-  const id = panel.id || createPanelId(document, options.kind);
+  const id = panel.id || createScopedId(document.documentElement, `framekit-${options.kind}`);
   const relation = popover ? 'aria-controls' : 'aria-describedby';
   let addedRelation = false;
 
@@ -246,15 +245,4 @@ export const createFloatingPanelPortal = (
     dispose,
     'Floating panel portal setup and cleanup failed.',
   );
-};
-
-const createPanelId = (document: Document, kind: 'tooltip' | 'popover'): string => {
-  let id: string;
-
-  do {
-    nextPanelId += 1;
-    id = `framekit-${kind}-${nextPanelId}`;
-  } while (document.getElementById(id));
-
-  return id;
 };

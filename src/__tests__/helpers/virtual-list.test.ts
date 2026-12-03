@@ -110,6 +110,53 @@ it('mounts a bounded window and releases views and subscriptions on disposal', (
   viewport.destroy();
 });
 
+it('keeps the active descendant ID unique when the host already uses a generated name', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue<readonly number[]>([1]);
+  const selection = createObservableValue<string | number | undefined>(1);
+  document.body.append(viewport.unsafeElement);
+  bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => id,
+    selection,
+    create: () => createTextLabel(),
+  });
+  const initialId = viewport.unsafeElement.getAttribute('aria-activedescendant')!;
+  const unrelated = document.createElement('div');
+  unrelated.id = initialId.replace(/\d+$/, (suffix) => String(Number(suffix) + 1));
+  document.body.prepend(unrelated);
+
+  source.set([2]);
+
+  const activeId = viewport.unsafeElement.getAttribute('aria-activedescendant')!;
+  expect(activeId).not.toBe(unrelated.id);
+  expect(document.getElementById(activeId)).toBe(
+    viewport.unsafeElement.querySelector('[role="option"]'),
+  );
+  viewport.destroy();
+});
+
+it('rejects duplicate authored IDs among rows created in the same update', () => {
+  const viewport = createScrollingFrame();
+  const rows = [createTextLabel(), createTextLabel()];
+
+  for (const row of rows) {
+    row.unsafeElement.id = 'shared-option';
+  }
+
+  expect(() =>
+    bindVirtualList(viewport, createObservableValue([0, 1]), {
+      itemHeight: 32,
+      key: (index) => index,
+      selection: createObservableValue<string | number | undefined>(0),
+      create: (index) => rows[index]!,
+    }),
+  ).toThrow(/unique.*id/i);
+  expect(viewport.unsafeElement.hasAttribute('aria-activedescendant')).toBe(false);
+  expect(rows.every((row) => row.isDestroyed())).toBe(true);
+  viewport.destroy();
+});
+
 it('rejects invalid geometry and duplicate keys without retaining a subtree', () => {
   const viewport = createScrollingFrame();
   const source = createObservableValue([1, 1]);

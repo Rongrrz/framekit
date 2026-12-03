@@ -1,5 +1,6 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import type { ScrollingFrame } from '#elements/scrolling-frame.js';
+import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
 import { createSignalEmitter } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
@@ -8,8 +9,6 @@ import { isTextEntry } from './composite-keyboard.js';
 import { bindOwnedChildren, type KeyedChildrenOptions } from './keyed-children.js';
 import type { RowObserver } from './virtual-list-measurement.js';
 import type { VirtualListModel, VirtualListEntry } from './virtual-list-model.js';
-
-let nextRowId = 0;
 
 /** Owns mounted option views, native row interaction, and active-descendant references. */
 export const bindVirtualRows = <Item, Node extends GuiObject>(
@@ -25,6 +24,7 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
   let visible: readonly VirtualListEntry<Item>[] = [];
   const visibleChanged = createSignalEmitter<[readonly VirtualListEntry<Item>[]]>();
   const views = new Map<string | number, Node>();
+  const rowIds = new Set<string>();
   bindOwnedChildren(
     content,
     { get: () => visible, onChange: visibleChanged.subscribe },
@@ -53,11 +53,12 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
     (node, entry) => {
       const row = node.unsafeElement;
 
-      if (!row.id) {
-        nextRowId += 1;
-        row.id = `framekit-option-${nextRowId}`;
+      if (row.id && (rowIds.has(row.id) || !canReferenceElementId(element, row))) {
+        throw new TypeError('Virtual list rows require a unique element ID.');
       }
 
+      const id = row.id || createScopedId(element, 'framekit-option', (id) => rowIds.has(id));
+      row.id = id;
       row.setAttribute('role', 'option');
       row.tabIndex = -1;
       node.on('click', (event) => {
@@ -72,11 +73,13 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
         }
       });
 
-      views.set(entry.key, node);
       node.onDestroy(() => {
+        rowIds.delete(id);
         views.delete(entry.key);
         observation.unobserveRow(row);
       });
+      views.set(entry.key, node);
+      rowIds.add(id);
       observation.observeRow(row, entry.key);
     },
   );
@@ -84,6 +87,7 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
   content.onDestroy(() => {
     visible = [];
     views.clear();
+    rowIds.clear();
   });
 
   return (next): void => {

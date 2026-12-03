@@ -1,3 +1,4 @@
+import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import {
   assertBoolean,
@@ -45,8 +46,6 @@ const attributes = {
   focusable: 'tabindex',
 } as const;
 
-let nextId = 0;
-
 /** Sets native semantics without exposing DOM attributes or requiring callers to manage IDs. */
 export const setAccessibility = (node: GuiElement, patch: AccessibilityProperties): void => {
   if (node.isDestroyed()) {
@@ -58,6 +57,7 @@ export const setAccessibility = (node: GuiElement, patch: AccessibilityPropertie
     keyof AccessibilityProperties,
     AccessibilityProperties[keyof AccessibilityProperties],
   ][];
+  const relationshipIds = new Map<string, HTMLElement>();
 
   // Validate the whole patch before changing semantics or allocating relationship IDs.
   for (const [key, value] of entries) {
@@ -76,6 +76,27 @@ export const setAccessibility = (node: GuiElement, patch: AccessibilityPropertie
         throw new TypeError(
           'Accessibility relationships require live GUI objects in the same document.',
         );
+      }
+
+      const target = related.unsafeElement;
+
+      if (
+        element.isConnected &&
+        target.isConnected &&
+        element.getRootNode() !== target.getRootNode()
+      ) {
+        throw new TypeError('Accessibility relationships require elements in the same DOM tree.');
+      }
+
+      if (target.id) {
+        const scope = target.isConnected ? target : element;
+        const reserved = relationshipIds.get(target.id);
+
+        if ((reserved && reserved !== target) || !canReferenceElementId(scope, target)) {
+          throw new TypeError('Accessibility relationships require a unique element ID.');
+        }
+
+        relationshipIds.set(target.id, target);
       }
     } else if (key === 'expanded' || key === 'focusable') {
       assertBoolean(value, key);
@@ -122,14 +143,9 @@ export const setAccessibility = (node: GuiElement, patch: AccessibilityPropertie
       const related = (value as GuiElement).unsafeElement;
 
       if (!related.id) {
-        let id: string;
-
-        do {
-          nextId += 1;
-          id = `framekit-accessible-${nextId}`;
-        } while (element.ownerDocument.getElementById(id));
-
-        related.id = id;
+        const scope = related.isConnected ? related : element;
+        related.id = createScopedId(scope, 'framekit-accessible', (id) => relationshipIds.has(id));
+        relationshipIds.set(related.id, related);
       }
 
       element.setAttribute(attribute, related.id);

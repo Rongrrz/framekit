@@ -45,3 +45,53 @@ it('rejects invalid patches and destroyed relationship targets before changing s
   expect(frame.unsafeElement.hasAttribute('aria-label')).toBe(false);
   frame.destroy();
 });
+
+it('rejects a relationship ID that would resolve to a different element', () => {
+  const button = createTextButton();
+  const panel = createFrame();
+  const unrelated = document.createElement('div');
+  unrelated.id = panel.unsafeElement.id = 'inventory';
+  document.body.append(unrelated, button.unsafeElement, panel.unsafeElement);
+
+  expect(() => setAccessibility(button, { label: 'Open inventory', controls: panel })).toThrow(
+    /unique.*id/i,
+  );
+  expect(button.AccessibleLabel).toBe('');
+  expect(button.unsafeElement.hasAttribute('aria-controls')).toBe(false);
+  button.destroy();
+  panel.destroy();
+});
+
+it('rejects an ID relationship across connected DOM trees in the same document', () => {
+  const button = createTextButton();
+  const panel = createFrame();
+  const shadow = document.createElement('div').attachShadow({ mode: 'open' });
+  document.body.append(shadow.host, panel.unsafeElement);
+  shadow.append(button.unsafeElement);
+
+  expect(() => setAccessibility(button, { controls: panel })).toThrow(/same DOM tree/i);
+  expect(button.unsafeElement.hasAttribute('aria-controls')).toBe(false);
+  expect(panel.unsafeElement.id).toBe('');
+  button.destroy();
+  panel.destroy();
+});
+
+it('allows the same ID in separate shadow trees when the relationship stays local', () => {
+  const button = createTextButton();
+  const panel = createFrame();
+  const first = document.createElement('div').attachShadow({ mode: 'open' });
+  const second = document.createElement('div').attachShadow({ mode: 'open' });
+  const other = document.createElement('div');
+  other.id = panel.unsafeElement.id = 'inventory';
+  document.body.append(second.host, first.host);
+  second.append(other);
+  first.append(button.unsafeElement, panel.unsafeElement);
+
+  setAccessibility(button, { controls: panel });
+
+  const id = button.unsafeElement.getAttribute('aria-controls')!;
+  expect(first.getElementById(id)).toBe(panel.unsafeElement);
+  expect(second.getElementById(id)).toBe(other);
+  button.destroy();
+  panel.destroy();
+});

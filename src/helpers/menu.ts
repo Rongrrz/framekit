@@ -1,5 +1,6 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
 import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
@@ -7,8 +8,6 @@ import { udim2FromOffset } from '#values/udim.js';
 import type { Vector2 } from '#values/vector2.js';
 
 import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
-
-let nextMenuId = 0;
 
 /** A single-level command menu using the browser's nonmodal popover top layer. */
 export type MenuController = Readonly<{
@@ -41,6 +40,20 @@ export const bindMenu = (
     throw new TypeError('Menu items must be descendants of the menu.');
   }
 
+  if (
+    element.isConnected &&
+    triggerElement.isConnected &&
+    element.getRootNode() !== triggerElement.getRootNode()
+  ) {
+    throw new TypeError('Menu and trigger must belong to the same DOM tree.');
+  }
+
+  const idScope = element.isConnected ? element : triggerElement;
+
+  if (element.id && !canReferenceElementId(idScope, element)) {
+    throw new TypeError('Menu requires a unique element ID.');
+  }
+
   installFrameKitStyles({ ownerDocument: document });
 
   const typeahead = createTypeahead((item: GuiElement) => item.unsafeElement.textContent ?? '');
@@ -58,13 +71,7 @@ export const bindMenu = (
   const originalPosition = menu.Position;
 
   if (!element.id) {
-    do {
-      nextMenuId += 1;
-      element.id = `framekit-menu-${nextMenuId}`;
-    } while (
-      document.getElementById(element.id) &&
-      document.getElementById(element.id) !== element
-    );
+    element.id = createScopedId(idScope, 'framekit-menu');
   }
 
   triggerElement.setAttribute('aria-controls', element.id);
