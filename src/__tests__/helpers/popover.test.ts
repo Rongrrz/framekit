@@ -222,26 +222,26 @@ describe('popovers', () => {
     expect(layer.Enabled).toBe(true);
   });
 
-  it('continues Tab after the trigger when leaving the last portalled control', () => {
-    const { target, last, outside, bind } = fixture();
-    const rectangle = new DOMRect(0, 0, 100, 40);
+  it('removes already registered events when document keyboard registration fails', () => {
+    const { target, panel, bind } = fixture();
+    const failure = new Error('Document key registration failed');
+    const addEventListener = document.addEventListener.bind(document);
+    const registration = vi
+      .spyOn(document, 'addEventListener')
+      .mockImplementation((type, listener, options) => {
+        if (type === 'keydown') {
+          throw failure;
+        }
 
-    const rectangles = {
-      0: rectangle,
-      length: 1,
-      item: () => rectangle,
-      [Symbol.iterator]: () => [rectangle][Symbol.iterator](),
-    };
+        addEventListener(type, listener, options);
+      });
 
-    for (const control of [target, outside]) {
-      vi.spyOn(control.unsafeElement, 'getClientRects').mockReturnValue(rectangles);
-    }
+    expect(() => bind()).toThrow(failure);
+    registration.mockRestore();
 
-    bind();
-    target.unsafeElement.click();
-    last.unsafeElement.focus();
-    expect(key(last.unsafeElement, 'Tab').defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(outside.unsafeElement);
+    expect(key(target.unsafeElement, 'ArrowDown').defaultPrevented).toBe(false);
+    expect(target.unsafeElement.hasAttribute('aria-expanded')).toBe(false);
+    expect(panel.Parent).toBeUndefined();
   });
 
   it('restores caller-owned content and accessibility attributes on disposal', () => {

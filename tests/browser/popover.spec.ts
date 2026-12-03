@@ -1,0 +1,61 @@
+import { expect, openFrameKit, test } from './fixtures.js';
+
+test('popover Tab skips unavailable controls and resumes the page tab order after the trigger', async ({
+  page,
+}) => {
+  await openFrameKit(page);
+  await page.evaluate(() => {
+    const { bindPopover, createFrame, createScreenGui, createTextButton, udim2FromOffset } =
+      window.framekit;
+    const gui = createScreenGui();
+    const next = createTextButton({ Text: 'Next in tab order' });
+    next.unsafeElement.tabIndex = 3;
+    next.Parent = gui;
+    const trigger = createTextButton({ Text: 'Actions', Position: udim2FromOffset(0, 110) });
+    trigger.unsafeElement.tabIndex = 2;
+    trigger.Parent = gui;
+    const later = createTextButton({
+      Text: 'Later in tab order',
+      Position: udim2FromOffset(0, 220),
+    });
+    later.unsafeElement.tabIndex = 0;
+    later.Parent = gui;
+
+    const panel = createFrame({ Size: udim2FromOffset(180, 150) });
+    const choices = ['Hidden first', 'Copy', 'Export', 'Hidden last'];
+
+    for (const [index, Text] of choices.entries()) {
+      const command = createTextButton({
+        Text,
+        Visible: index !== 0,
+        Position: udim2FromOffset(0, index * 35),
+        Size: udim2FromOffset(160, 32),
+      });
+      command.unsafeElement.tabIndex = 0;
+
+      if (index === choices.length - 1) {
+        command.unsafeElement.style.visibility = 'hidden';
+      }
+
+      command.Parent = panel;
+    }
+
+    bindPopover(trigger, panel);
+    gui.mount('#root');
+  });
+
+  const trigger = page.getByRole('button', { name: 'Actions' });
+  const copy = page.getByRole('button', { name: 'Copy' });
+  await trigger.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(copy).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(copy).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Export' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Next in tab order' })).toBeFocused();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
