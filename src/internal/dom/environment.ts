@@ -17,3 +17,10 @@ export function createRealmAbortController(element: Element): AbortController {
 
   return AbortControllerConstructor ? new AbortControllerConstructor() : new AbortController();
 }
+
+/** Reads focus in an element's document or shadow root. */
+export function getTreeActiveElement(element: Element): Element | null {
+  const root = element.getRootNode();
+
+  return 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : null;
+}

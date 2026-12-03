@@ -1,6 +1,7 @@
 import type { ButtonElement } from '#elements/button-events.js';
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { getTreeActiveElement } from '#internal/dom/environment.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertAllowedValue } from '#internal/validation.js';
@@ -125,17 +126,13 @@ export const bindTabs = <Key extends string | number>(
     }
 
     const selected = selectedItem();
-    const focusable = selected.tab.Disabled ? entries.find(({ tab }) => !tab.Disabled) : selected;
-    const active = element.ownerDocument.activeElement;
-    const restoreFocus = entries.some(
-      ({ tab, panel }) =>
-        (tab.unsafeElement === active && tab !== focusable?.tab) ||
-        (panel !== selected.panel && panel.unsafeElement.contains(active)),
-    );
+    const active = getTreeActiveElement(element);
 
-    for (const { tab, panel } of entries) {
+    for (const { tab } of entries) {
       tab.unsafeElement.setAttribute('aria-selected', String(tab === selected.tab));
-      tab.unsafeElement.tabIndex = tab === focusable?.tab ? 0 : -1;
+    }
+
+    for (const { panel } of entries) {
       panel.Visible = panel === selected.panel;
 
       // Property observers can change selection or destroy the binding synchronously.
@@ -143,6 +140,19 @@ export const bindTabs = <Key extends string | number>(
         return;
       }
     }
+
+    // Visibility observers may change which tabs are disabled.
+    const focusable = selected.tab.Disabled ? entries.find(({ tab }) => !tab.Disabled) : selected;
+
+    for (const { tab } of entries) {
+      tab.unsafeElement.tabIndex = tab === focusable?.tab ? 0 : -1;
+    }
+
+    const restoreFocus = entries.some(
+      ({ tab, panel }) =>
+        (tab.unsafeElement === active && tab !== focusable?.tab) ||
+        (panel !== selected.panel && panel.unsafeElement.contains(active)),
+    );
 
     if (restoreFocus && focusable) {
       focusable.tab.focus();

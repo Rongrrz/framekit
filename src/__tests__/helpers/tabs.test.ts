@@ -113,6 +113,24 @@ it('honors selection changes made synchronously by panel property observers', ()
   ]);
 });
 
+it('keeps one tab stop when a panel observer disables the selected tab', () => {
+  const { root, items, selection } = createTabs();
+  bindTabs(root, items, { selection });
+  const first = items[0]!;
+  const selected = items[2]!;
+
+  first.panel.onPropertyChanged('Visible', (visible) => {
+    if (!visible) {
+      selected.tab.Disabled = true;
+    }
+  });
+
+  selection.set(selected.key);
+
+  expect(selected.panel.Visible).toBe(true);
+  expect(items.map(({ tab }) => tab.unsafeElement.tabIndex)).toEqual([0, -1, -1]);
+});
+
 it('restores tab relationships and removes handlers if selection subscription fails', () => {
   const { root, items, selection } = createTabs();
   const source = {

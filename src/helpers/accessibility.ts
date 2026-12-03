@@ -58,6 +58,8 @@ export const setAccessibility = (node: GuiElement, patch: AccessibilityPropertie
     AccessibilityProperties[keyof AccessibilityProperties],
   ][];
   const relationshipIds = new Map<string, HTMLElement>();
+  const control =
+    'AccessibleLabel' in node ? (node as GuiElement & { AccessibleLabel: string }) : undefined;
 
   // Validate the whole patch before changing semantics or allocating relationship IDs.
   for (const [key, value] of entries) {
@@ -122,22 +124,18 @@ export const setAccessibility = (node: GuiElement, patch: AccessibilityPropertie
     }
   }
 
+  let controlLabel: string | undefined;
+
   for (const [key, value] of entries) {
     if (value === undefined) {
       continue;
     }
 
-    // Controls already expose a label property; keep that property authoritative.
-    if (key === 'label' && 'AccessibleLabel' in node) {
-      (node as GuiElement & { AccessibleLabel: string }).AccessibleLabel =
-        (value as string | null) ?? '';
-
-      continue;
-    }
-
     const attribute = attributes[key];
 
-    if (value === null) {
+    if (key === 'label' && control) {
+      controlLabel = (value as string | null) ?? '';
+    } else if (value === null) {
       element.removeAttribute(attribute);
     } else if (key === 'controls' || key === 'labelledBy' || key === 'describedBy') {
       const related = (value as GuiElement).unsafeElement;
@@ -152,5 +150,10 @@ export const setAccessibility = (node: GuiElement, patch: AccessibilityPropertie
     } else {
       element.setAttribute(attribute, key === 'focusable' ? (value ? '0' : '-1') : String(value));
     }
+  }
+
+  // Commit the native attributes before the label setter notifies property observers.
+  if (control && controlLabel !== undefined) {
+    control.AccessibleLabel = controlLabel;
   }
 };

@@ -221,18 +221,31 @@ test('disposing helpers restores ordinary buttons and frames without removing ca
   await expect(page.getByRole('textbox', { name: 'Advanced draft' })).toBeVisible();
 });
 
-test('programmatic tab changes recover focus from hidden content without stealing outside focus', async ({
-  page,
-}) => {
-  await page.getByRole('textbox', { name: 'General draft' }).focus();
-  const select = page.getByRole('button', { name: 'Select advanced' });
-  await select.evaluate((node: HTMLButtonElement) => node.click());
-  await expect(page.getByRole('tab', { name: 'Advanced', exact: true })).toBeFocused();
-  await page.getByRole('tab', { name: 'General', exact: true }).click();
-  await select.focus();
-  await select.evaluate((node: HTMLButtonElement) => node.click());
-  await expect(select).toBeFocused();
-});
+for (const scope of ['document', 'shadow root']) {
+  test(`programmatic tab changes restore focus from hidden content in the ${scope}`, async ({
+    page,
+  }) => {
+    if (scope === 'shadow root') {
+      await page.locator('#root > [data-framekit="ScreenGui"]').evaluate((gui) => {
+        const host = document.createElement('div');
+        gui.before(host);
+        host.attachShadow({ mode: 'open' }).append(gui);
+      });
+    }
+
+    const select = page.getByRole('button', { name: 'Select advanced' });
+    await page.getByRole('textbox', { name: 'General draft' }).focus();
+    await select.evaluate((node: HTMLButtonElement) => node.click());
+    await expect(page.getByRole('tab', { name: 'Advanced', exact: true })).toBeFocused();
+
+    await page
+      .getByRole('tab', { name: 'General', exact: true })
+      .evaluate((node: HTMLButtonElement) => node.click());
+    await select.focus();
+    await select.evaluate((node: HTMLButtonElement) => node.click());
+    await expect(select).toBeFocused();
+  });
+}
 
 test('cancelling a drag releases capture and stops subsequent movement', async ({ page }) => {
   const slider = page.getByRole('slider', { name: 'Volume' });

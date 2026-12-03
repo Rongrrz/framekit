@@ -35,6 +35,25 @@ it('owns stable relationships and uses the existing AccessibleLabel property for
   panel.destroy();
 });
 
+it('applies the patch before notifying control label observers', () => {
+  const button = createTextButton();
+  const panel = createFrame();
+  let observedControls: string | null = null;
+
+  button.onPropertyChanged('AccessibleLabel', () => {
+    observedControls = button.unsafeElement.getAttribute('aria-controls');
+    setAccessibility(button, { controls: null, expanded: false });
+  });
+
+  setAccessibility(button, { label: 'Show inventory', controls: panel, expanded: true });
+
+  expect(observedControls).toBe(panel.unsafeElement.id);
+  expect(button.unsafeElement.getAttribute('aria-controls')).toBeNull();
+  expect(button.unsafeElement.getAttribute('aria-expanded')).toBe('false');
+  button.destroy();
+  panel.destroy();
+});
+
 it('rejects invalid patches and destroyed relationship targets before changing semantics', () => {
   const frame = createFrame();
   const related = createFrame();
