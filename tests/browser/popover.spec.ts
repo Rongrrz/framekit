@@ -59,3 +59,39 @@ test('popover Tab skips unavailable controls and resumes the page tab order afte
   await expect(page.getByRole('button', { name: 'Next in tab order' })).toBeFocused();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('Escape dismisses the most recently opened popover first', async ({ page }) => {
+  await openFrameKit(page);
+  await page.evaluate(() => {
+    const { bindPopover, createFrame, createScreenGui, createTextButton, udim2FromOffset } =
+      window.framekit;
+    const gui = createScreenGui();
+    const triggers = ['Open last', 'Open first'].map((Text, index) => {
+      const trigger = createTextButton({ Text, Position: udim2FromOffset(index * 160, 0) });
+      trigger.Parent = gui;
+      const panel = createFrame();
+      const command = createTextButton({ Text: `${Text} command` });
+      command.Parent = panel;
+      bindPopover(trigger, panel);
+
+      return trigger;
+    });
+    gui.mount('#root');
+    triggers[1]!.unsafeElement.click();
+    triggers[0]!.unsafeElement.click();
+  });
+
+  const latest = page.getByRole('button', { name: 'Open last', exact: true });
+  const earlier = page.getByRole('button', { name: 'Open first', exact: true });
+  await expect(latest).toHaveAttribute('aria-expanded', 'true');
+  await expect(earlier).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('button', { name: 'Open last command' }).focus();
+
+  await page.keyboard.press('Escape');
+  await expect(latest).toHaveAttribute('aria-expanded', 'false');
+  await expect(earlier).toHaveAttribute('aria-expanded', 'true');
+  await expect(latest).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(earlier).toHaveAttribute('aria-expanded', 'false');
+});

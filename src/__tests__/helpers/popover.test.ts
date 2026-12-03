@@ -222,6 +222,52 @@ describe('popovers', () => {
     expect(layer.Enabled).toBe(true);
   });
 
+  it('dismisses visible panels in reverse opening order', () => {
+    const first = fixture();
+    const second = fixture();
+    const earlierBinding = first.bind();
+    const laterBinding = second.bind();
+
+    second.target.unsafeElement.click();
+    first.target.unsafeElement.click();
+
+    key(first.target.unsafeElement, 'Escape');
+    expect(earlierBinding.layer.Enabled).toBe(false);
+    expect(laterBinding.layer.Enabled).toBe(true);
+
+    key(first.target.unsafeElement, 'Escape');
+    expect(laterBinding.layer.Enabled).toBe(false);
+  });
+
+  it('lets Escape reach another panel while the dismissed trigger stays hovered', () => {
+    const clickPanel = fixture();
+    const hoverPanel = fixture();
+    const click = clickPanel.bind();
+    const hover = hoverPanel.bind({ openOn: 'hover', delay: 0 });
+
+    clickPanel.target.unsafeElement.click();
+    pointer(hoverPanel.target.unsafeElement, 'pointerenter');
+    key(hoverPanel.target.unsafeElement, 'Escape');
+    expect(hover.layer.Enabled).toBe(false);
+    expect(click.layer.Enabled).toBe(true);
+
+    key(hoverPanel.target.unsafeElement, 'Escape');
+    expect(click.layer.Enabled).toBe(false);
+  });
+
+  it('preserves outside focus set by a hide hook during Escape', () => {
+    const { target, first, outside, bind } = fixture();
+    const { layer } = bind({ onHide: () => outside.focus() });
+    target.focus();
+    key(target.unsafeElement, 'ArrowDown');
+    expect(document.activeElement).toBe(first.unsafeElement);
+
+    key(first.unsafeElement, 'Escape');
+
+    expect(layer.Enabled).toBe(false);
+    expect(document.activeElement).toBe(outside.unsafeElement);
+  });
+
   it('removes already registered events when document keyboard registration fails', () => {
     const { target, panel, bind } = fixture();
     const failure = new Error('Document key registration failed');

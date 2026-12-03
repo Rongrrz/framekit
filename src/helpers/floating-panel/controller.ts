@@ -11,7 +11,7 @@ export type FloatingPanelController = Readonly<{
   targetPointerLeave(): void;
   targetPointerMove(event: PointerEvent): void;
   targetPointerDown(): void;
-  keyboardInput(event: KeyboardEvent): void;
+  keyboardInput(): void;
   focusIn(): void;
   focusOut(relatedTarget: EventTarget | null): void;
   panelPointerEnter(): void;
@@ -21,10 +21,12 @@ export type FloatingPanelController = Readonly<{
   dismiss(): void;
   inside(node: EventTarget | null): boolean;
   isVisible(): boolean;
-  shouldHandleEscape(): boolean;
+  escapePriority(): number | undefined;
   start(): void;
   dispose(): void;
 }>;
+
+let lastOpenOrder = 0;
 
 /** Owns floating-panel visibility, positioning, and transition state. */
 export const createFloatingPanelController = (
@@ -48,6 +50,7 @@ export const createFloatingPanelController = (
   let pointer: Vector2 | undefined;
   let timer: number | undefined;
   let frame: number | undefined;
+  let openOrder = 0;
   const motion = createPanelMotion(portal, options, () => hideImmediately());
 
   // Pointer clicks may leave DOM focus behind. Only focus-visible keeps a tooltip open.
@@ -152,6 +155,7 @@ export const createFloatingPanelController = (
 
     if (!portal.isVisible()) {
       motion.prepare();
+      openOrder = ++lastOpenOrder;
       portal.show();
     }
 
@@ -261,13 +265,11 @@ export const createFloatingPanelController = (
       update();
     },
 
-    keyboardInput: (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') {
-        pointerFocus = false;
+    keyboardInput: (): void => {
+      pointerFocus = false;
 
-        if (target.contains(document.activeElement)) {
-          update();
-        }
+      if (target.contains(document.activeElement)) {
+        update();
       }
     },
 
@@ -316,7 +318,17 @@ export const createFloatingPanelController = (
     dismiss,
     inside,
     isVisible: portal.isVisible,
-    shouldHandleEscape: (): boolean => isTriggered() || portal.isVisible() || timer !== undefined,
+    escapePriority: (): number | undefined => {
+      if (disposed || dismissed || motion.showing === false) {
+        return undefined;
+      }
+
+      if (portal.isVisible()) {
+        return openOrder;
+      }
+
+      return timer === undefined ? undefined : 0;
+    },
 
     start: (): void => {
       if (hasFocus() && hoverEnabled) {

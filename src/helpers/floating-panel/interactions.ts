@@ -3,13 +3,13 @@ import {
   getEventOrigin,
   getTreeActiveElement,
 } from '#internal/dom/environment.js';
-import { withCleanupOnError } from '#internal/errors.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
+import type { Unsubscribe } from '#state/signal.js';
 
 import type { FloatingPanelController } from './controller.js';
+import { registerPanelKeyboard } from './document-keyboard.js';
 import type { FloatingPanelPortal } from './portal.js';
 import type { PanelOptions } from './types.js';
-
-const escapeControllers = new WeakMap<Document, Set<FloatingPanelController>>();
 
 const focusableContent = 'button, input, select, textarea, a[href], [tabindex]';
 
@@ -19,21 +19,20 @@ export const connectFloatingPanelInteractions = (
   controller: FloatingPanelController,
   options: PanelOptions,
 ): (() => void) => {
-  const { target, panel, document } = portal;
+  const { target, panel } = portal;
   const popover = options.kind === 'popover';
   const listeners = createRealmAbortController(target);
   const listenerOptions = { signal: listeners.signal };
-  const controllers = escapeControllers.get(document) ?? new Set<FloatingPanelController>();
+  let stopKeyboard: Unsubscribe | undefined;
 
-  const dispose = (): void => {
-    controllers.delete(controller);
-    listeners.abort();
-  };
+  const dispose = (): void =>
+    runCleanups(
+      [() => listeners.abort(), () => stopKeyboard?.()],
+      'Multiple floating panel listener cleanups failed.',
+    );
 
   return withCleanupOnError(
     () => {
-      escapeControllers.set(document, controllers);
-      controllers.add(controller);
       target.addEventListener('pointerenter', controller.targetPointerEnter, listenerOptions);
       target.addEventListener('pointerleave', controller.targetPointerLeave, listenerOptions);
       target.addEventListener('pointermove', controller.targetPointerMove, listenerOptions);
@@ -52,32 +51,7 @@ export const connectFloatingPanelInteractions = (
         target.addEventListener('pointerdown', controller.targetPointerDown, listenerOptions);
       }
 
-      document.addEventListener(
-        'keydown',
-        (event) => {
-          if (!popover) {
-            // Tab originates on the previous control, before the tooltip trigger gains focus.
-            controller.keyboardInput(event);
-          }
-
-          if (
-            event.defaultPrevented ||
-            event.key !== 'Escape' ||
-            [...controllers].findLast((candidate) => candidate.shouldHandleEscape()) !== controller
-          ) {
-            return;
-          }
-
-          const restoreFocus = popover && panel.contains(getTreeActiveElement(panel));
-          event.preventDefault();
-          controller.dismiss();
-
-          if (restoreFocus) {
-            target.focus();
-          }
-        },
-        listenerOptions,
-      );
+      stopKeyboard = registerPanelKeyboard(portal, controller, popover);
 
       return dispose;
     },
