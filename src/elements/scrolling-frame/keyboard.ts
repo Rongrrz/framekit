@@ -47,25 +47,23 @@ const handleKeyboardScroll = (node: ScrollingFrame, event: KeyboardEvent): void 
     return;
   }
 
-  const distance =
-    intent.distance === 'Line'
-      ? 40
-      : intent.axis === 'X'
-        ? target.unsafeElement.clientWidth
-        : target.unsafeElement.clientHeight;
-
-  const offset = intent.direction * distance;
+  const element = target.unsafeElement;
+  const { axis, direction } = intent;
+  const distance = intent.distance === 'Line' ? 40 : element.clientHeight;
+  const isRtl =
+    axis === 'X' &&
+    element.ownerDocument.defaultView?.getComputedStyle(element).direction === 'rtl';
+  const extent = target.MaxCanvasPosition[axis];
+  // The browser's horizontal origin is on the right in RTL, so moving left uses negative offsets.
+  const min = isRtl ? -extent : 0;
+  const max = isRtl ? 0 : extent;
   event.preventDefault();
   const current = target.CanvasPosition;
-  const maximum = target.MaxCanvasPosition;
-  const next =
-    intent.axis === 'X'
-      ? vector2(Math.max(0, Math.min(maximum.X, current.X + offset)), current.Y)
-      : vector2(current.X, Math.max(0, Math.min(maximum.Y, current.Y + offset)));
+  const next = Math.max(min, Math.min(max, current[axis] + direction * distance));
 
   // A key at a scroll boundary must not cancel a running CanvasPosition animation.
-  if (next.X !== current.X || next.Y !== current.Y) {
-    target.scrollTo(next);
+  if (next !== current[axis]) {
+    target.scrollTo(axis === 'X' ? vector2(next, current.Y) : vector2(current.X, next));
   }
 };
 

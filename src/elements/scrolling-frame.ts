@@ -137,8 +137,9 @@ export function createScrollingFrame(
   canvasBounds.setAttribute('aria-hidden', 'true');
   Object.assign(canvasBounds.style, {
     position: 'absolute',
-    left: '0',
+    insetInlineStart: '0',
     top: '0',
+    writingMode: 'horizontal-tb',
     pointerEvents: 'none',
     visibility: 'hidden',
   });

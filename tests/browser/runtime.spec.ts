@@ -161,6 +161,51 @@ test('writes CanvasPosition immediately when host CSS enables smooth scrolling',
   });
 });
 
+for (const sizing of ['intrinsic', 'explicit'] as const) {
+  test(`uses the native horizontal range for RTL keyboard scrolling with an ${sizing} canvas`, async ({
+    page,
+  }) => {
+    const result = await page.evaluate((sizing) => {
+      const { createScreenGui, createScrollingFrame, udim2FromOffset } = window.framekit;
+      const gui = createScreenGui();
+      const viewport = createScrollingFrame({
+        Size: udim2FromOffset(180, 100),
+        AutomaticCanvasSize: sizing === 'intrinsic' ? 'X' : 'None',
+        CanvasSize: udim2FromOffset(500, 100),
+        ScrollingDirection: 'X',
+      });
+      viewport.Parent = gui;
+      const element = viewport.unsafeElement;
+      element.dir = 'rtl';
+
+      if (sizing === 'intrinsic') {
+        const content = document.createElement('div');
+        content.style.width = '500px';
+        content.style.height = '20px';
+        element.append(content);
+      }
+
+      gui.mount('#root');
+      viewport.focus();
+
+      const move = (key: string): number => {
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
+
+        return viewport.CanvasPosition.X;
+      };
+
+      const left = move('ArrowLeft');
+      const nativeLeft = element.scrollLeft;
+      const right = move('ArrowRight');
+      gui.destroy();
+
+      return { left, nativeLeft, right };
+    }, sizing);
+
+    expect(result).toEqual({ left: -40, nativeLeft: -40, right: 0 });
+  });
+}
+
 test('direct assignments interrupt an animation in a real frame loop', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { createScreenGui, createFrame, createTween } = window.framekit;
