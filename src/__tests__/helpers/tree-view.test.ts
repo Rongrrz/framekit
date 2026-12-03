@@ -99,6 +99,11 @@ it('selects the deepest row for a nested DOM target and rejects hidden descendan
   source.set([{ ...rows[0]!, expanded: false }, rows[1]!]);
   expect(reported).toHaveBeenCalledExactlyOnceWith(expect.any(TypeError));
   expect(folder.unsafeElement.getAttribute('aria-expanded')).toBe('true');
+
+  source.set([{ ...rows[0]!, expanded: false }]);
+  expect(document.activeElement).toBe(folder.unsafeElement);
+  expect(child.unsafeElement.hasAttribute('role')).toBe(false);
+
   stop();
   root.destroy();
 });
@@ -160,5 +165,35 @@ it('keeps current tree rows when a source change is superseded during delivery',
   expect(first.unsafeElement.getAttribute('role')).toBeNull();
   expect(last.unsafeElement.getAttribute('role')).toBe('treeitem');
   expect(last.unsafeElement.tabIndex).toBe(0);
+  root.destroy();
+});
+
+it('adopts a focused row at setup and leaves keyboard events from other controls alone', () => {
+  const root = createFrame();
+  const first = createTextButton();
+  const second = createTextButton();
+  const action = createTextButton();
+  first.Parent = root;
+  second.Parent = root;
+  action.Parent = root;
+  document.body.append(root.unsafeElement);
+  second.focus();
+  const source = createObservableValue<readonly TreeViewItem[]>([
+    { node: first, level: 1, label: 'First', selected: true },
+    { node: second, level: 1, label: 'Second' },
+  ]);
+  const onSelect = vi.fn();
+  bindTreeView(root, source, { onSelect, onToggle: vi.fn() });
+
+  expect(document.activeElement).toBe(second.unsafeElement);
+  expect(first.unsafeElement.tabIndex).toBe(-1);
+  expect(second.unsafeElement.tabIndex).toBe(0);
+
+  action.focus();
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  action.unsafeElement.dispatchEvent(event);
+
+  expect(event.defaultPrevented).toBe(false);
+  expect(onSelect).not.toHaveBeenCalled();
   root.destroy();
 });

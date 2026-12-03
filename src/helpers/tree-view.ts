@@ -1,4 +1,6 @@
 import { preserveAttributes } from '#internal/dom/attributes.js';
+import { getTreeActiveElement } from '#internal/dom/environment.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
@@ -22,6 +24,27 @@ export type TreeViewOptions = Readonly<{
   onToggle: (node: GuiElement, expanded: boolean) => void;
 }>;
 
+const rowAttributes = [
+  'role',
+  'tabindex',
+  'aria-level',
+  'aria-expanded',
+  'aria-selected',
+  'aria-posinset',
+  'aria-setsize',
+];
+
+const itemContaining = (
+  items: readonly TreeViewItem[],
+  target: EventTarget | null,
+): TreeViewItem | undefined =>
+  items.findLast((item) => item.node.unsafeElement.contains(target as Node));
+
+const focusRow = (node: GuiElement): void => {
+  node.focus();
+  node.unsafeElement.scrollIntoView({ block: 'nearest' });
+};
+
 /** Adds single-selection tree semantics, roving focus, typeahead, and keyboard navigation. */
 export const bindTreeView = (
   root: GuiElement,
@@ -30,45 +53,22 @@ export const bindTreeView = (
 ): Unsubscribe => {
   const element = root.unsafeElement;
   const restoreRoot = preserveAttributes(element, ['role', 'tabindex']);
-  let items: readonly TreeViewItem[] = [];
-  let active: GuiElement | undefined;
-  let focusWithin = false;
-
-  const attributes = [
-    'role',
-    'tabindex',
-    'aria-level',
-    'aria-expanded',
-    'aria-selected',
-    'aria-posinset',
-    'aria-setsize',
-  ];
-
   const originals = new Map<GuiElement, () => void>();
   const typeahead = createTypeahead((item: TreeViewItem) => item.label);
-  const itemContaining = (target: EventTarget | null): TreeViewItem | undefined =>
-    items.findLast((item) => item.node.unsafeElement.contains(target as Node));
+  let items: readonly TreeViewItem[] = [];
+  let active: GuiElement | undefined;
+  let lastFocusedRow: GuiElement | undefined;
 
-  const restore = (node: GuiElement): void => {
-    originals.get(node)?.();
-    originals.delete(node);
-  };
-
-  const setActive = (node: GuiElement, focus: boolean): void => {
+  const setActive = (node: GuiElement): void => {
     if (active && active !== node) {
       active.unsafeElement.tabIndex = -1;
     }
 
     active = node;
     node.unsafeElement.tabIndex = 0;
-
-    if (focus) {
-      node.focus();
-      node.unsafeElement.scrollIntoView({ block: 'nearest' });
-    }
   };
 
-  const stopWatching = watchCurrentValue(root, source, (next) => {
+  const update = (next: readonly TreeViewItem[]): void => {
     const nodes = new Set(next.map((item) => item.node));
 
     if (
@@ -89,21 +89,38 @@ export const bindTreeView = (
       );
     }
 
-    element.setAttribute('role', 'tree');
+    const document = element.ownerDocument;
+    const focused = getTreeActiveElement(element) ?? document.activeElement;
+    const focusedRow = itemContaining(next, focused);
+    const previousFocusedRow = itemContaining(items, focused);
 
+    // Removing the focused row can return native focus to the body before the source updates.
+    const removedFocusedRow =
+      (previousFocusedRow !== undefined && !nodes.has(previousFocusedRow.node)) ||
+      (focused === document.body &&
+        lastFocusedRow !== undefined &&
+        !element.contains(lastFocusedRow.unsafeElement));
+    const restoreFocus = focused === element || removedFocusedRow;
     const previousIndex = items.findIndex((item) => item.node === active);
+    const fallback = next[Math.max(0, Math.min(previousIndex, next.length - 1))];
+    const chosen =
+      focusedRow ??
+      next.find((item) => item.node === active) ??
+      next.find((item) => item.selected) ??
+      fallback;
 
-    for (const node of originals.keys()) {
+    for (const [node, restore] of originals) {
       if (!nodes.has(node)) {
-        restore(node);
-
-        if (active === node) {
-          active = undefined;
-        }
+        originals.delete(node);
+        restore();
       }
     }
 
     items = next;
+    active = chosen?.node;
+    lastFocusedRow = focusedRow?.node;
+    element.setAttribute('role', 'tree');
+    element.tabIndex = chosen ? -1 : 0;
 
     const groups = new Map<GuiElement | undefined, TreeViewItem[]>();
     const ancestors: GuiElement[] = [];
@@ -120,7 +137,7 @@ export const bindTreeView = (
       const child = item.node.unsafeElement;
 
       if (!originals.has(item.node)) {
-        originals.set(item.node, preserveAttributes(child, attributes));
+        originals.set(item.node, preserveAttributes(child, rowAttributes));
       }
 
       child.setAttribute('role', 'treeitem');
@@ -142,107 +159,71 @@ export const bindTreeView = (
       });
     }
 
-    const retained = items.find((item) => item.node === active);
-    const fallback = items[Math.max(0, Math.min(previousIndex, items.length - 1))];
-    const chosen = retained ?? items.find((item) => item.selected) ?? fallback;
-
-    if (chosen) {
-      setActive(chosen.node, !retained && focusWithin);
-    } else {
-      active = undefined;
-      element.tabIndex = 0;
-
-      if (focusWithin) {
+    if (restoreFocus) {
+      if (chosen) {
+        focusRow(chosen.node);
+      } else if (focused !== element) {
         root.focus();
       }
     }
+  };
 
-    if (items.length > 0) {
-      element.tabIndex = -1;
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!canHandleCompositeKey(event)) {
+      return;
     }
-  });
 
-  const subscriptions = [
-    root.on('focusin', (event) => {
-      focusWithin = true;
+    const item = itemContaining(items, event.target);
 
-      const item = itemContaining(event.target);
+    if (!item) {
+      return;
+    }
 
-      if (item) {
-        setActive(item.node, false);
+    const index = items.indexOf(item);
+    let next: number | undefined;
+
+    if (event.key === 'ArrowDown') {
+      next = Math.min(index + 1, items.length - 1);
+    } else if (event.key === 'ArrowUp') {
+      next = Math.max(index - 1, 0);
+    } else if (event.key === 'Home') {
+      next = 0;
+    } else if (event.key === 'End') {
+      next = items.length - 1;
+    } else if (event.key === 'ArrowRight') {
+      if (item.expanded === false) {
+        options.onToggle(item.node, true);
+      } else if (items[index + 1]?.level === item.level + 1) {
+        next = index + 1;
       }
-    }),
-    root.on('focusout', (event) => {
-      if (event.relatedTarget && !element.contains(event.relatedTarget as Node)) {
-        focusWithin = false;
-      }
-    }),
-    root.on('click', (event) => {
-      if (isTextEntry(event.target)) {
-        return;
-      }
-
-      const item = itemContaining(event.target);
-
-      if (item) {
-        setActive(item.node, true);
-        options.onSelect(item.node);
-      }
-    }),
-    root.on('keydown', (event) => {
-      if (!canHandleCompositeKey(event)) {
-        return;
-      }
-
-      const index = items.findIndex((item) => item.node === active);
-      const item = items[index];
-
-      if (!item) {
-        return;
-      }
-
-      let next: number | undefined;
-
-      if (event.key === 'ArrowDown') {
-        next = Math.min(index + 1, items.length - 1);
-      } else if (event.key === 'ArrowUp') {
-        next = Math.max(index - 1, 0);
-      } else if (event.key === 'Home') {
-        next = 0;
-      } else if (event.key === 'End') {
-        next = items.length - 1;
-      } else if (event.key === 'ArrowRight') {
-        if (item.expanded === false) {
-          options.onToggle(item.node, true);
-        } else if (items[index + 1]?.level === item.level + 1) {
-          next = index + 1;
-        }
-      } else if (event.key === 'ArrowLeft') {
-        if (item.expanded) {
-          options.onToggle(item.node, false);
-        } else {
-          next = items.findLastIndex(
-            (candidate, candidateIndex) => candidateIndex < index && candidate.level < item.level,
-          );
-        }
-      } else if (event.key === 'Enter' || event.key === ' ') {
-        options.onSelect(item.node);
+    } else if (event.key === 'ArrowLeft') {
+      if (item.expanded) {
+        options.onToggle(item.node, false);
       } else {
-        next = typeahead(items, index, event);
-
-        if (next === undefined) {
-          return;
-        }
+        next = items.findLastIndex(
+          (candidate, candidateIndex) => candidateIndex < index && candidate.level < item.level,
+        );
       }
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      options.onSelect(item.node);
+    } else {
+      next = typeahead(items, index, event);
 
-      event.preventDefault();
-
-      if (next !== undefined && next >= 0) {
-        setActive(items[next]!.node, true);
+      if (next === undefined) {
+        return;
       }
-    }),
-  ];
+    }
 
+    event.preventDefault();
+
+    if (next !== undefined && next >= 0) {
+      const node = items[next]!.node;
+      setActive(node);
+      focusRow(node);
+    }
+  };
+
+  const stops: Unsubscribe[] = [];
   let disposed = false;
 
   const dispose = (): void => {
@@ -251,21 +232,60 @@ export const bindTreeView = (
     }
 
     disposed = true;
-    unregisterDestroy();
-    stopWatching();
-    subscriptions.forEach((stop) => stop());
-
-    for (const node of originals.keys()) {
-      restore(node);
-    }
-
+    const cleanups = [...stops, ...originals.values(), restoreRoot];
+    stops.length = 0;
+    originals.clear();
     items = [];
     active = undefined;
+    lastFocusedRow = undefined;
 
-    restoreRoot();
+    runCleanups(cleanups, 'Multiple tree view cleanups failed.');
   };
 
-  const unregisterDestroy = root.onDestroy(dispose);
+  return withCleanupOnError(
+    () => {
+      stops.push(
+        root.onDestroy(dispose),
+        root.on('focusin', (event) => {
+          const item = itemContaining(items, event.target);
+          lastFocusedRow = item?.node;
 
-  return dispose;
+          if (item) {
+            setActive(item.node);
+          }
+        }),
+        root.on('focusout', (event) => {
+          if (event.relatedTarget) {
+            lastFocusedRow = undefined;
+          }
+        }),
+        root.on('click', (event) => {
+          if (isTextEntry(event.target)) {
+            return;
+          }
+
+          const item = itemContaining(items, event.target);
+
+          if (item) {
+            setActive(item.node);
+            focusRow(item.node);
+            options.onSelect(item.node);
+          }
+        }),
+        root.on('keydown', onKeyDown),
+      );
+
+      const stopWatching = watchCurrentValue(root, source, update);
+
+      if (disposed) {
+        stopWatching();
+      } else {
+        stops.push(stopWatching);
+      }
+
+      return dispose;
+    },
+    dispose,
+    'Tree view setup and cleanup failed.',
+  );
 };

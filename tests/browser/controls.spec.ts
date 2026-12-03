@@ -140,6 +140,39 @@ test('tree navigation separates focus from selection and collapses focused desce
   await expect(tree.getByRole('treeitem')).toBeFocused();
 });
 
+test('tree refresh recovers from row removal and respects an intentional blur', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { bindTreeView, createFrame, createObservableValue, createTextButton } = window.framekit;
+    const root = createFrame();
+    document.body.append(root.unsafeElement);
+    const rows = ['First', 'Second', 'Third'].map((label) => {
+      const node = createTextButton({ Text: label });
+      node.Parent = root;
+
+      return { node, label, level: 1 };
+    });
+    const source = createObservableValue(rows);
+    bindTreeView(root, source, { onSelect: () => {}, onToggle: () => {} });
+    const [first, second, third] = rows;
+    first!.node.focus();
+    first!.node.destroy();
+    source.set([second!, third!]);
+    const recovered = document.activeElement === second!.node.unsafeElement;
+
+    second!.node.unsafeElement.blur();
+    source.set([third!]);
+    const stayedOutside = document.activeElement === document.body;
+    const nextTabStop = third!.node.unsafeElement.tabIndex;
+    root.destroy();
+
+    return { recovered, stayedOutside, nextTabStop };
+  });
+
+  expect(result).toEqual({ recovered: true, stayedOutside: true, nextTabStop: 0 });
+});
+
 for (const scope of ['document', 'shadow root']) {
   test(`menu navigation and keyboard activation work in the ${scope}`, async ({ page }) => {
     if (scope === 'shadow root') {
