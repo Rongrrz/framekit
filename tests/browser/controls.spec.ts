@@ -321,6 +321,72 @@ test('menu activation works once for custom commands and stays inside a scrolled
   await expect(page.getByRole('button', { name: 'Custom actions' })).toBeFocused();
 });
 
+test('a cancelled native menu opening preserves its position, semantics, and outside focus', async ({
+  page,
+}) => {
+  const state = await page.evaluate(() => {
+    const { bindMenu, createFrame, createTextButton, udim2FromOffset, vector2 } = window.framekit;
+    const trigger = createTextButton();
+    const outside = createTextButton();
+    const menu = createFrame({ Position: udim2FromOffset(15, 25) });
+    const command = createTextButton();
+    command.Parent = menu;
+    document.body.append(trigger.unsafeElement, outside.unsafeElement);
+    const controller = bindMenu(trigger, menu, [command]);
+
+    outside.focus();
+    let rejectedDetachedMenu = false;
+
+    try {
+      controller.open(vector2(200, 150));
+    } catch (error) {
+      rejectedDetachedMenu = error instanceof DOMException && error.name === 'InvalidStateError';
+    }
+
+    const detached = {
+      rejected: rejectedDetachedMenu,
+      position: [menu.Position.X.Offset, menu.Position.Y.Offset],
+    };
+
+    document.body.append(menu.unsafeElement);
+    menu.unsafeElement.addEventListener('beforetoggle', (event) => event.preventDefault(), {
+      once: true,
+    });
+    controller.open(vector2(200, 150));
+    const cancelled = {
+      open: menu.unsafeElement.matches(':popover-open'),
+      expanded: trigger.unsafeElement.getAttribute('aria-expanded'),
+      position: [menu.Position.X.Offset, menu.Position.Y.Offset],
+      outsideFocused: document.activeElement === outside.unsafeElement,
+    };
+
+    controller.close();
+    const closedKeepsFocus = document.activeElement === outside.unsafeElement;
+    controller.open(vector2(200, 150));
+
+    return {
+      detached,
+      cancelled,
+      closedKeepsFocus,
+      retry: {
+        open: menu.unsafeElement.matches(':popover-open'),
+        expanded: trigger.unsafeElement.getAttribute('aria-expanded'),
+        commandFocused: document.activeElement === command.unsafeElement,
+      },
+    };
+  });
+
+  expect(state.detached).toEqual({ rejected: true, position: [15, 25] });
+  expect(state.cancelled).toEqual({
+    open: false,
+    expanded: 'false',
+    position: [15, 25],
+    outsideFocused: true,
+  });
+  expect(state.closedKeepsFocus).toBe(true);
+  expect(state.retry).toEqual({ open: true, expanded: 'true', commandFocused: true });
+});
+
 test('invalid initial dialog focus fails before opening a modal or moving focus', async ({
   page,
 }) => {

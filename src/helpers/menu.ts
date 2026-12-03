@@ -1,6 +1,7 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
 import type { Vector2 } from '#values/vector2.js';
@@ -87,15 +88,31 @@ export const bindMenu = (
   const isOpen = (): boolean => element.matches(':popover-open');
 
   const close = (restore = true): void => {
-    if (isOpen()) {
+    const wasOpen = isOpen();
+
+    if (wasOpen) {
       element.hidePopover();
     }
 
     trigger.unsafeElement.setAttribute('aria-expanded', 'false');
 
-    if (restore && !trigger.isDestroyed() && trigger.unsafeElement.isConnected) {
+    if (wasOpen && restore && !trigger.isDestroyed() && trigger.unsafeElement.isConnected) {
       trigger.focus();
     }
+  };
+
+  const placeInsideViewport = (x: number, y: number, aboveTrigger?: number): void => {
+    const window = element.ownerDocument.defaultView!;
+    const menuBounds = element.getBoundingClientRect();
+    const left = Math.max(0, Math.min(x, window.innerWidth - menuBounds.width));
+    const maxTop = window.innerHeight - menuBounds.height;
+    const top =
+      aboveTrigger !== undefined && y > maxTop
+        ? Math.max(0, aboveTrigger - menuBounds.height)
+        : Math.max(0, Math.min(y, maxTop));
+
+    // Correct against measured viewport geometry, including a scrolled document.
+    menu.Position = udim2FromOffset(x + left - menuBounds.left, y + top - menuBounds.top);
   };
 
   const open = (position?: Vector2): void => {
@@ -106,25 +123,60 @@ export const bindMenu = (
     const bounds = trigger.unsafeElement.getBoundingClientRect();
     const x = position?.X ?? bounds.left;
     const y = position?.Y ?? bounds.bottom;
-    menu.Position = udim2FromOffset(x, y);
+    const previousPosition = menu.Position;
+    const wasOpen = isOpen();
 
-    if (!isOpen()) {
-      element.showPopover();
-    }
+    const restorePosition = (): void => {
+      if (!disposed && !menu.isDestroyed()) {
+        menu.Position = previousPosition;
+      }
+    };
 
-    const window = element.ownerDocument.defaultView!;
-    const menuBounds = element.getBoundingClientRect();
-    const left = Math.max(0, Math.min(x, window.innerWidth - menuBounds.width));
+    withCleanupOnError(
+      () => {
+        menu.Position = udim2FromOffset(x, y);
 
-    const top =
-      !position && y + menuBounds.height > window.innerHeight
-        ? Math.max(0, bounds.top - menuBounds.height)
-        : Math.max(0, Math.min(y, window.innerHeight - menuBounds.height));
+        if (disposed) {
+          return;
+        }
 
-    // Correct against measured viewport geometry, including a scrolled document.
-    menu.Position = udim2FromOffset(x + left - menuBounds.left, y + top - menuBounds.top);
-    trigger.unsafeElement.setAttribute('aria-expanded', 'true');
-    enabled()[0]?.focus();
+        if (!isOpen()) {
+          element.showPopover();
+        }
+
+        if (disposed) {
+          return;
+        }
+
+        // A caller's beforetoggle handler can prevent the native popover from opening.
+        if (!isOpen()) {
+          restorePosition();
+
+          return;
+        }
+
+        placeInsideViewport(x, y, position ? undefined : bounds.top);
+
+        if (!disposed && isOpen()) {
+          trigger.unsafeElement.setAttribute('aria-expanded', 'true');
+          enabled()[0]?.focus();
+        }
+      },
+      () => {
+        runCleanups(
+          [
+            () => {
+              if (!disposed && !wasOpen) {
+                close(false);
+              }
+            },
+            restorePosition,
+          ],
+          'Multiple menu opening cleanups failed.',
+        );
+      },
+      'Menu opening and cleanup failed.',
+    );
   };
 
   const stops = [
@@ -222,21 +274,35 @@ export const bindMenu = (
     }
 
     disposed = true;
-    unregisterTrigger();
-    unregisterMenu();
-    close(element.contains(element.ownerDocument.activeElement));
-    stops.forEach((stop) => stop());
-    restoreTrigger();
-    restoreMenu();
-    restoreItems.forEach((restore) => restore());
-
-    if (!menu.isDestroyed()) {
-      menu.Position = originalPosition;
-    }
+    runCleanups(
+      [
+        unregisterTrigger,
+        unregisterMenu,
+        () => close(element.contains(element.ownerDocument.activeElement)),
+        ...stops,
+        restoreTrigger,
+        restoreMenu,
+        ...restoreItems,
+        () => {
+          if (!menu.isDestroyed()) {
+            menu.Position = originalPosition;
+          }
+        },
+      ],
+      'Multiple menu cleanups failed.',
+    );
   };
 
   const unregisterTrigger = trigger.onDestroy(dispose);
   const unregisterMenu = menu.onDestroy(dispose);
 
-  return Object.freeze({ open, close: () => close(), dispose });
+  return Object.freeze({
+    open,
+    close: () => {
+      if (!disposed) {
+        close();
+      }
+    },
+    dispose,
+  });
 };
