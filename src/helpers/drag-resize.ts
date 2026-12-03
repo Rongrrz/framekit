@@ -160,6 +160,11 @@ const bindGeometry = (
 
       event.preventDefault();
       handle.focus({ preventScroll: true });
+
+      if (disposed || drag) {
+        return;
+      }
+
       handle.setPointerCapture(event.pointerId);
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, geometry };
     }),

@@ -58,3 +58,25 @@ it('rejects automatic resize targets before modifying their handles', () => {
   target.destroy();
   handle.destroy();
 });
+
+it('does not capture the pointer if focusing the handle destroys its drag target', () => {
+  const target = createFrame();
+  const handle = createFrame();
+  const capture = vi.fn();
+  Object.assign(handle.unsafeElement, { setPointerCapture: capture });
+  vi.spyOn(target.unsafeElement, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(10, 10, 100, 100),
+  );
+  document.body.append(handle.unsafeElement);
+  bindDraggable(target, { handle });
+  handle.on('focus', () => target.destroy());
+
+  handle.unsafeElement.dispatchEvent(
+    new PointerEvent('pointerdown', { pointerId: 7, button: 0, clientX: 20, cancelable: true }),
+  );
+
+  expect(target.isDestroyed()).toBe(true);
+  expect(capture).not.toHaveBeenCalled();
+  expect(handle.unsafeElement.style.cursor).toBe('');
+  handle.destroy();
+});

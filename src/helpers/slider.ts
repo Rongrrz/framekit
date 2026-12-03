@@ -187,6 +187,11 @@ export const bindSlider = (
 
           event.preventDefault();
           thumb.focus({ preventScroll: true });
+
+          if (disposed || thumb.Disabled || drag) {
+            return;
+          }
+
           thumb.setPointerCapture(event.pointerId);
 
           const grabbedThumb = element.contains(target);
