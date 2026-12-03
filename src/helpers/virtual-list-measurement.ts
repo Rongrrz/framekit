@@ -1,3 +1,5 @@
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
+
 type Key = string | number;
 
 export type RowMeasurement = Readonly<{ key: Key; height: number }>;
@@ -53,23 +55,57 @@ export const observeVirtualRows = (
     frame ??= window.requestAnimationFrame(() => {
       frame = undefined;
 
+      if (disposed) {
+        return;
+      }
+
       const batch = [...pending].map(([key, height]) => ({ key, height }));
       pending.clear();
       apply(batch);
     });
   });
 
-  observer.observe(viewport);
+  const dispose = (): void => {
+    if (disposed) {
+      return;
+    }
+
+    disposed = true;
+    pending.clear();
+
+    runCleanups(
+      [
+        () => observer.disconnect(),
+        () => {
+          if (frame !== undefined) {
+            window.cancelAnimationFrame(frame);
+            frame = undefined;
+          }
+        },
+      ],
+      'Multiple virtual list observation cleanups failed.',
+    );
+  };
+
+  withCleanupOnError(
+    () => observer.observe(viewport),
+    dispose,
+    'Virtual list observation setup and cleanup failed.',
+  );
 
   return {
     observeRow: (element, key): void => {
-      if (measureRows) {
+      if (measureRows && !disposed) {
         rows.set(element, key);
         observer.observe(element, { box: 'border-box' });
       }
     },
 
     unobserveRow: (element): void => {
+      if (!measureRows || disposed) {
+        return;
+      }
+
       const key = rows.get(element);
       rows.delete(element);
 
@@ -80,15 +116,6 @@ export const observeVirtualRows = (
       observer.unobserve(element);
     },
 
-    dispose: (): void => {
-      disposed = true;
-      observer.disconnect();
-
-      if (frame !== undefined) {
-        window.cancelAnimationFrame(frame);
-      }
-
-      pending.clear();
-    },
+    dispose,
   };
 };

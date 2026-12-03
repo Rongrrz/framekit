@@ -3,8 +3,9 @@ import type { GuiObject } from '#elements/gui-object.js';
 import type { ScrollingFrame } from '#elements/scrolling-frame.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { preserveInlineStyles } from '#internal/dom/styles.js';
-import { runCleanups } from '#internal/errors.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import { assertNonNegativeFinite, assertInteger } from '#internal/validation.js';
+import type { Unsubscribe } from '#state/signal.js';
 import type { ObservableValue, ReadonlyObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 import { vector2 } from '#values/vector2.js';
@@ -80,7 +81,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 
   let disposed = false;
   let observation: RowObserver | undefined;
-  let renderRows: (next: readonly VirtualListEntry<Item>[]) => void;
+  let renderRows: ((next: readonly VirtualListEntry<Item>[]) => void) | undefined;
   let pendingScroll: Readonly<{ key: string | number; top: number }> | undefined;
   let scrollCorrection: Readonly<{ actual: number; desired: number }> | undefined;
 
@@ -149,7 +150,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
   };
 
   const render = (): void => {
-    if (disposed || viewport.isDestroyed()) {
+    if (disposed || viewport.isDestroyed() || !renderRows) {
       return;
     }
 
@@ -287,7 +288,21 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
   };
 
   const updateSource = serializeLatestUpdate(reconcile, 'Multiple virtual list updates failed.');
-  const stops: (() => void)[] = [];
+  const stops: Unsubscribe[] = [];
+
+  const subscribe = (connect: () => Unsubscribe): void => {
+    if (disposed) {
+      return;
+    }
+
+    const stop = connect();
+
+    if (disposed) {
+      stop();
+    } else {
+      stops.push(stop);
+    }
+  };
 
   const dispose = (): void => {
     if (disposed) {
@@ -297,11 +312,15 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     disposed = true;
     pendingScroll = undefined;
     scrollCorrection = undefined;
+    renderRows = undefined;
+    const observer = observation;
+    observation = undefined;
+
     runCleanups(
       [
         unregisterDestroy,
-        ...stops,
-        () => observation?.dispose(),
+        ...stops.splice(0),
+        () => observer?.dispose(),
         () => content.destroy(),
 
         () => {
@@ -321,41 +340,51 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 
   const unregisterDestroy = viewport.onDestroy(dispose);
 
-  try {
-    content.Parent = viewport;
-    element.setAttribute('role', 'listbox');
-    element.tabIndex = 0;
-    // The binding owns anchoring; allowing native anchoring would apply corrections twice.
-    element.style.setProperty('overflow-anchor', 'none');
-    viewport.setProperties({ AutomaticCanvasSize: 'None', ScrollingDirection: 'Y' });
-    observation = observeVirtualRows(
-      element,
-      measured,
-      measured ? applyMeasurements : () => render(),
-    );
-    renderRows = bindVirtualRows(viewport, content, model, options, observation);
-    stops.push(watchCurrentValue(viewport, source, updateSource));
-    stops.push(
-      watchCurrentValue(viewport, options.selection, (selected) => {
-        if (pendingScroll && pendingScroll.key !== selected) {
-          pendingScroll = undefined;
-        }
+  withCleanupOnError(
+    () => {
+      content.Parent = viewport;
 
-        render();
-      }),
-    );
-    stops.push(viewport.onPropertyChanged('CanvasPosition', render));
-    stops.push(viewport.on('scroll', render));
-    stops.push(bindVirtualListKeyboard(viewport, options.selection, model, scrollToKey));
-  } catch (error) {
-    try {
-      dispose();
-    } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Virtual list setup and cleanup failed.');
-    }
+      if (disposed) {
+        return;
+      }
 
-    throw error;
-  }
+      element.setAttribute('role', 'listbox');
+      element.tabIndex = 0;
+      // The binding owns anchoring; allowing native anchoring would apply corrections twice.
+      element.style.setProperty('overflow-anchor', 'none');
+      viewport.setProperties({ AutomaticCanvasSize: 'None', ScrollingDirection: 'Y' });
+
+      if (disposed) {
+        return;
+      }
+
+      const observer = observeVirtualRows(element, measured, measured ? applyMeasurements : render);
+
+      if (disposed) {
+        observer.dispose();
+
+        return;
+      }
+
+      observation = observer;
+      renderRows = bindVirtualRows(viewport, content, model, options, observer);
+      subscribe(() => watchCurrentValue(viewport, source, updateSource));
+      subscribe(() =>
+        watchCurrentValue(viewport, options.selection, (selected) => {
+          if (pendingScroll && pendingScroll.key !== selected) {
+            pendingScroll = undefined;
+          }
+
+          render();
+        }),
+      );
+      subscribe(() => viewport.onPropertyChanged('CanvasPosition', render));
+      subscribe(() => viewport.on('scroll', render));
+      subscribe(() => bindVirtualListKeyboard(viewport, options.selection, model, scrollToKey));
+    },
+    dispose,
+    'Virtual list setup and cleanup failed.',
+  );
 
   return Object.freeze({ scrollToKey, dispose });
 };

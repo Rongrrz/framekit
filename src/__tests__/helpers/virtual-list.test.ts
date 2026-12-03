@@ -40,6 +40,88 @@ it('restores caller state when observation cannot start', () => {
   viewport.destroy();
 });
 
+it('disconnects the observer and restores the viewport when observing it fails', () => {
+  const viewport = createScrollingFrame({ ScrollingDirection: 'X' });
+  const failure = new Error('Viewport observation failed');
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      public disconnect = disconnect;
+
+      public observe(): void {
+        throw failure;
+      }
+    },
+  );
+
+  expect(() =>
+    bindVirtualList(viewport, createObservableValue([1]), {
+      itemHeight: 32,
+      key: (id) => id,
+      selection: createObservableValue<string | number | undefined>(undefined),
+      create: () => createTextLabel(),
+    }),
+  ).toThrow(failure);
+
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(viewport.getChildren()).toEqual([]);
+  expect(viewport.ScrollingDirection).toBe('X');
+  expect(viewport.unsafeElement.hasAttribute('role')).toBe(false);
+  viewport.destroy();
+});
+
+it.each(['viewport configuration', 'row creation', 'selection subscription'])(
+  'stops setting up the list when %s destroys the viewport',
+  (stage) => {
+    const viewport = createScrollingFrame({ ScrollingDirection: 'X' });
+    document.body.append(viewport.unsafeElement);
+    const source = createObservableValue<readonly number[]>([1]);
+    const selection = createObservableValue<string | number | undefined>(1);
+    const stopSelection = vi.fn();
+    const create = vi.fn(() => {
+      const row = createTextLabel();
+
+      if (stage === 'row creation') {
+        viewport.destroy();
+      }
+
+      return row;
+    });
+
+    if (stage === 'viewport configuration') {
+      viewport.onPropertyChanged('ScrollingDirection', () => viewport.destroy());
+    }
+
+    const list = bindVirtualList(viewport, source, {
+      itemHeight: 32,
+      key: (id) => id,
+      selection:
+        stage === 'selection subscription'
+          ? {
+              ...selection,
+              onChange: () => {
+                viewport.destroy();
+
+                return stopSelection;
+              },
+            }
+          : selection,
+      create,
+    });
+
+    source.set([2]);
+    expect(viewport.isDestroyed()).toBe(true);
+    expect(viewport.unsafeElement.isConnected).toBe(false);
+    expect(viewport.unsafeElement.hasAttribute('role')).toBe(false);
+    expect(viewport.unsafeElement.hasAttribute('aria-activedescendant')).toBe(false);
+    expect(create).toHaveBeenCalledTimes(stage === 'viewport configuration' ? 0 : 1);
+    expect(create.mock.results.every(({ value }) => value.isDestroyed())).toBe(true);
+    expect(stopSelection).toHaveBeenCalledTimes(stage === 'selection subscription' ? 1 : 0);
+    expect(() => list.dispose()).not.toThrow();
+  },
+);
+
 it('restores the viewport and releases every row even when a row cleanup fails', () => {
   const viewport = createScrollingFrame({ ScrollingDirection: 'X' });
   const destroyed = vi.fn();
