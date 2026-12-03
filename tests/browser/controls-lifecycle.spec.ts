@@ -4,33 +4,67 @@ test.beforeEach(async ({ page }) => {
   await openFrameKit(page);
 });
 
-test('a queued native dialog close does not steal subsequently moved focus', async ({ page }) => {
-  const focused = await page.evaluate(async () => {
-    const { createFrame, createTextButton, bindDialog } = window.framekit;
-    const opener = createTextButton();
-    const next = createTextButton();
-    const dialog = createFrame({ TagName: 'dialog' });
-    const close = createTextButton();
-    close.Parent = dialog;
-    document.body.append(opener.unsafeElement, next.unsafeElement, dialog.unsafeElement);
-    opener.focus();
-    bindDialog(dialog, { initialFocus: close }).open(opener);
-    const closed = new Promise<void>((resolve) =>
-      dialog.on('close', () => resolve(), { once: true }),
-    );
-    (dialog.unsafeElement as HTMLDialogElement).close();
-    next.focus();
-    await closed;
-    const retained = document.activeElement === next.unsafeElement;
-    dialog.destroy();
-    opener.destroy();
-    next.destroy();
+for (const scenario of [
+  { scope: 'document', closeMode: 'native' },
+  { scope: 'same shadow root', closeMode: 'native' },
+  { scope: 'separate shadow root', closeMode: 'native' },
+  { scope: 'document', closeMode: 'controller' },
+]) {
+  test(`${scenario.closeMode} dialog close honors focus moved by the caller in the ${scenario.scope}`, async ({
+    page,
+  }) => {
+    const result = await page.evaluate(async ({ scope, closeMode }) => {
+      const { createFrame, createTextButton, bindDialog } = window.framekit;
+      const opener = createTextButton();
+      const next = createTextButton();
+      const dialog = createFrame({ TagName: 'dialog' });
+      const close = createTextButton();
+      close.Parent = dialog;
 
-    return retained;
+      let focusRoot: Document | ShadowRoot = document;
+      let container: HTMLElement | ShadowRoot = document.body;
+
+      if (scope !== 'document') {
+        const host = document.createElement('div');
+        document.body.append(host);
+        focusRoot = host.attachShadow({ mode: 'open' });
+        container = focusRoot;
+      }
+
+      container.append(opener.unsafeElement, next.unsafeElement);
+      const dialogContainer = scope === 'separate shadow root' ? document.body : container;
+      const nativeDialog = dialog.unsafeElement as HTMLDialogElement;
+      nativeDialog.style.display = 'flex';
+      dialogContainer.append(nativeDialog);
+      const binding = bindDialog(dialog, { initialFocus: close });
+      const initiallyHidden = getComputedStyle(nativeDialog).display === 'none';
+      opener.focus();
+      binding.open(opener);
+
+      const closed = new Promise<void>((resolve) =>
+        dialog.on('close', () => resolve(), { once: true }),
+      );
+
+      if (closeMode === 'native') {
+        nativeDialog.close();
+        next.focus();
+      } else {
+        opener.on('focus', () => next.focus(), { once: true });
+        binding.close();
+      }
+
+      await closed;
+      const retained = focusRoot.activeElement === next.unsafeElement;
+      dialog.destroy();
+      opener.destroy();
+      next.destroy();
+
+      return { initiallyHidden, retained };
+    }, scenario);
+
+    expect(result).toEqual({ initiallyHidden: true, retained: true });
   });
-
-  expect(focused).toBe(true);
-});
+}
 
 test('disposes an open menu repeatedly and restores caller attributes, position, and listeners', async ({
   page,

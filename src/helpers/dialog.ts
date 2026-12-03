@@ -1,4 +1,5 @@
-import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
+import { getTreeActiveElement } from '#internal/dom/environment.js';
+import { installFrameKitShadowStyles, installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { runCleanups } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 
@@ -17,6 +18,16 @@ type DialogFocus = Readonly<{
   previousFocus: Element | null;
 }>;
 
+function readActiveElement(reference: Element): Element | null {
+  let active = getTreeActiveElement(reference) ?? reference.ownerDocument.activeElement;
+
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+
+  return active;
+}
+
 /** Uses a native dialog for top-layer rendering, background inertness, and nested modal focus. */
 export const bindDialog = (node: GuiElement, options: DialogOptions = {}): DialogController => {
   const element = node.unsafeElement;
@@ -28,29 +39,24 @@ export const bindDialog = (node: GuiElement, options: DialogOptions = {}): Dialo
   const dialog = element as HTMLDialogElement;
   const document = element.ownerDocument;
   installFrameKitStyles({ ownerDocument: document });
+  installFrameKitShadowStyles(dialog);
 
   let focus: DialogFocus | undefined;
   let disposed = false;
 
-  const finishClose = (closing: DialogFocus | undefined, preserveOutsideFocus: boolean): void => {
+  const finishClose = (closing: DialogFocus | undefined): void => {
     if (!closing || focus !== closing || dialog.open) {
       return;
     }
 
     focus = undefined;
-    const active = document.activeElement;
+    const { opener, previousFocus } = closing;
+    const active = readActiveElement(opener ?? dialog);
 
-    // Native close is queued. The caller may have focused a different element in the meantime.
-    if (
-      preserveOutsideFocus &&
-      active !== closing.previousFocus &&
-      active !== document.body &&
-      !dialog.contains(active)
-    ) {
+    // Caller focus changes can run during native focus restoration or before the close event.
+    if (active !== previousFocus && active !== document.body && !dialog.matches(':focus-within')) {
       return;
     }
-
-    const { opener } = closing;
 
     if (opener?.isConnected && 'focus' in opener && typeof opener.focus === 'function') {
       opener.focus({ preventScroll: true });
@@ -59,17 +65,16 @@ export const bindDialog = (node: GuiElement, options: DialogOptions = {}): Dialo
 
   const close = (): void => {
     const closing = focus;
-    const wasOpen = dialog.open;
 
-    if (wasOpen) {
+    if (dialog.open) {
       dialog.close();
     }
 
-    finishClose(closing, !wasOpen);
+    finishClose(closing);
   };
 
   const stops = [
-    node.on('close', () => finishClose(focus, true)),
+    node.on('close', () => finishClose(focus)),
     // Escape belongs to the native topmost dialog, not document-level popover handlers.
     node.on('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -112,7 +117,9 @@ export const bindDialog = (node: GuiElement, options: DialogOptions = {}): Dialo
         throw new TypeError('The dialog opener must be live and belong to the same document.');
       }
 
-      const previousFocus = document.activeElement;
+      installFrameKitShadowStyles(dialog);
+
+      const previousFocus = readActiveElement(trigger?.unsafeElement ?? dialog);
       const opening = { opener: trigger?.unsafeElement ?? previousFocus, previousFocus };
       focus = opening;
 
