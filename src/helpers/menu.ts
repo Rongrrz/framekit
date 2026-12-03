@@ -1,7 +1,8 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
-import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
+import { getTreeActiveElement } from '#internal/dom/environment.js';
+import { installFrameKitShadowStyles, installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
@@ -55,6 +56,7 @@ export const bindMenu = (
   }
 
   installFrameKitStyles({ ownerDocument: document });
+  installFrameKitShadowStyles(element);
 
   const typeahead = createTypeahead((item: GuiElement) => item.unsafeElement.textContent ?? '');
 
@@ -128,6 +130,8 @@ export const bindMenu = (
     if (disposed || menu.isDestroyed() || trigger.isDestroyed()) {
       throw new Error('Menu binding has been disposed.');
     }
+
+    installFrameKitShadowStyles(element);
 
     const bounds = triggerElement.getBoundingClientRect();
     const x = position?.X ?? bounds.left;
@@ -237,7 +241,7 @@ export const bindMenu = (
     ),
     menu.on('click', (event) => {
       if (enabled().some((item) => item.unsafeElement.contains(event.target as Node))) {
-        const active = document.activeElement;
+        const active = getTreeActiveElement(element) ?? document.activeElement;
         // A command may move focus to another control before its click reaches the menu.
         close(active === document.body || element.contains(active));
       }
@@ -262,8 +266,8 @@ export const bindMenu = (
       }
 
       const controls = enabled();
-
-      const index = controls.findIndex((item) => item.unsafeElement === document.activeElement);
+      const active = getTreeActiveElement(element);
+      const index = controls.findIndex((item) => item.unsafeElement === active);
 
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -303,7 +307,7 @@ export const bindMenu = (
       [
         unregisterTrigger,
         unregisterMenu,
-        () => close(element.contains(document.activeElement)),
+        () => close(element.contains(getTreeActiveElement(element))),
         ...stops,
         restoreTrigger,
         restoreMenu,

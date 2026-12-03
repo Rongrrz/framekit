@@ -1,6 +1,6 @@
 import { resolveOwnerDocument, type DomOptions } from '#internal/dom/environment.js';
 import { setStyle } from '#internal/dom/styles.js';
-import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
+import { installFrameKitShadowStyles, installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { guiEventMethods } from '#internal/runtime/node/gui-events.js';
 import { createGuiNode, type GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { InstanceProperties } from '#internal/runtime/node/instance.js';
@@ -122,6 +122,8 @@ function mountScreenGui(gui: ScreenGui, target: string | HTMLElement): void {
   if (element.ownerDocument !== gui.unsafeElement.ownerDocument) {
     throw new TypeError('ScreenGui cannot be mounted into a different document.');
   }
+
+  installFrameKitShadowStyles(element);
 
   if (mountTargets.get(gui) === element && gui.unsafeElement.parentElement === element) {
     return;

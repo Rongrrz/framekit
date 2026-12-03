@@ -5,6 +5,8 @@ import { resolveOwnerDocument, type DomOptions } from './environment.js';
 /** Installation options for FrameKit's shared pseudo-element and interaction styles. */
 export type StyleOptions = DomOptions & Readonly<{ nonce?: string }>;
 
+const stylesheetSelector = 'style[data-framekit-styles]';
+
 /** Installs shared styles once. Supply a CSP nonce before creating nodes in a protected document. */
 export function installFrameKitStyles(options: StyleOptions = {}): void {
   const ownerDocument = resolveOwnerDocument(options);
@@ -13,7 +15,7 @@ export function installFrameKitStyles(options: StyleOptions = {}): void {
     assertString(options.nonce, 'Style nonce');
   }
 
-  const existing = ownerDocument.querySelector<HTMLStyleElement>('style[data-framekit-styles]');
+  const existing = ownerDocument.querySelector<HTMLStyleElement>(stylesheetSelector);
 
   if (existing) {
     if (options.nonce !== undefined && existing.nonce !== options.nonce) {
@@ -23,15 +25,35 @@ export function installFrameKitStyles(options: StyleOptions = {}): void {
     return;
   }
 
-  const style = ownerDocument.createElement('style');
+  appendSharedStyles(ownerDocument.head, options.nonce);
+}
+
+/** Makes shared rules available within a shadow tree, using the document's stylesheet nonce. */
+export function installFrameKitShadowStyles(element: Element): void {
+  const root = element.getRootNode();
+
+  if (root.nodeType !== root.DOCUMENT_FRAGMENT_NODE || !('host' in root)) {
+    return;
+  }
+
+  const shadow = root as ShadowRoot;
+
+  if (!shadow.querySelector(stylesheetSelector)) {
+    const source = element.ownerDocument.querySelector<HTMLStyleElement>(stylesheetSelector);
+    appendSharedStyles(shadow, source?.nonce || undefined);
+  }
+}
+
+function appendSharedStyles(parent: HTMLElement | ShadowRoot, nonce?: string): void {
+  const style = parent.ownerDocument.createElement('style');
   style.dataset.framekitStyles = '';
 
-  if (options.nonce !== undefined) {
-    style.nonce = options.nonce;
+  if (nonce !== undefined) {
+    style.nonce = nonce;
   }
 
   style.textContent = sharedStyles;
-  ownerDocument.head.append(style);
+  parent.append(style);
 }
 
 const sharedStyles = `

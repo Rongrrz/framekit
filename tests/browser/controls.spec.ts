@@ -140,22 +140,44 @@ test('tree navigation separates focus from selection and collapses focused desce
   await expect(tree.getByRole('treeitem')).toBeFocused();
 });
 
-test('menu navigation skips disabled commands, supports typeahead, and restores focus on Escape', async ({
-  page,
-}) => {
-  const trigger = page.getByRole('button', { name: 'Actions' });
-  await trigger.focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
-  await page.keyboard.press('c');
-  await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('menu')).toBeHidden();
-});
+for (const scope of ['document', 'shadow root']) {
+  test(`menu navigation and keyboard activation work in the ${scope}`, async ({ page }) => {
+    if (scope === 'shadow root') {
+      await page.locator('#root > [data-framekit="ScreenGui"]').evaluate((gui) => {
+        const host = document.createElement('div');
+        gui.before(host);
+        host.attachShadow({ mode: 'open' }).append(gui);
+      });
+    }
+
+    const trigger = page.getByRole('button', { name: 'Actions' });
+    const menu = page.getByRole('menu');
+    const copy = menu.getByRole('menuitem', { name: 'Copy' });
+    await trigger.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Delete' })).toBeFocused();
+    await page.keyboard.press('c');
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(menu).toBeHidden();
+
+    await page.keyboard.press('ArrowDown');
+    await expect(copy).toBeFocused();
+    await copy.evaluate((command) => {
+      command.addEventListener('click', () => {
+        document.body.dataset.command = 'Copy';
+      });
+    });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('body')).toHaveAttribute('data-command', 'Copy');
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+}
 
 for (const kind of ['tree', 'menu'] as const) {
   test(`${kind} typeahead refines matching prefixes and cycles repeated letters`, async ({
