@@ -47,7 +47,8 @@ const readCanvasPosition = (element: HTMLElement): Vector2 =>
 
 const writeCanvasPosition = (element: HTMLElement, position: Vector2): void => {
   if (typeof element.scrollTo === 'function') {
-    element.scrollTo(position.X, position.Y);
+    // The renderer reads back the accepted position in this same property write.
+    element.scrollTo({ left: position.X, top: position.Y, behavior: 'instant' });
 
     return;
   }

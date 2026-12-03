@@ -122,6 +122,45 @@ test('lays out real children and synchronizes native scroll position', async ({ 
   expect(result).toEqual({ height: 50, delta: 50, scroll: 120 });
 });
 
+test('writes CanvasPosition immediately when host CSS enables smooth scrolling', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { createScreenGui, createScrollingFrame, udim2FromOffset, vector2 } = window.framekit;
+    const gui = createScreenGui();
+    const viewport = createScrollingFrame({
+      Size: udim2FromOffset(200, 120),
+      CanvasSize: udim2FromOffset(400, 600),
+    });
+    viewport.Parent = gui;
+    gui.mount('#root');
+    const element = viewport.unsafeElement;
+    element.style.scrollBehavior = 'smooth';
+
+    viewport.CanvasPosition = vector2(40, 200);
+    const first = {
+      position: viewport.CanvasPosition,
+      native: [element.scrollLeft, element.scrollTop],
+    };
+
+    viewport.scrollBy(vector2(10, -20));
+    const next = {
+      position: viewport.CanvasPosition,
+      native: [element.scrollLeft, element.scrollTop],
+    };
+    const scrollBehavior = element.style.scrollBehavior;
+    gui.destroy();
+
+    return { first, next, scrollBehavior };
+  });
+
+  expect(result).toEqual({
+    first: { position: { X: 40, Y: 200 }, native: [40, 200] },
+    next: { position: { X: 50, Y: 180 }, native: [50, 180] },
+    scrollBehavior: 'smooth',
+  });
+});
+
 test('direct assignments interrupt an animation in a real frame loop', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { createScreenGui, createFrame, createTween } = window.framekit;

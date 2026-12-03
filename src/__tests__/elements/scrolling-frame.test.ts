@@ -164,19 +164,19 @@ describe('scrolling frames', () => {
 
     expect(scrolling.CanvasPosition).toEqual({ X: 12, Y: 34 });
 
-    const nativeScrollTo = vi.fn((left?: number | ScrollToOptions, top?: number) => {
-      if (typeof left !== 'number' || top === undefined) {
+    const nativeScrollTo = vi.fn((options?: number | ScrollToOptions) => {
+      if (typeof options !== 'object') {
         return;
       }
 
-      scrolling.unsafeElement.scrollLeft = left;
-      scrolling.unsafeElement.scrollTop = top;
+      scrolling.unsafeElement.scrollLeft = options.left ?? 0;
+      scrolling.unsafeElement.scrollTop = options.top ?? 0;
     });
 
     scrolling.unsafeElement.scrollTo = nativeScrollTo as typeof scrolling.unsafeElement.scrollTo;
     scrolling.CanvasPosition = vector2(56, 78);
 
-    expect(nativeScrollTo).toHaveBeenCalledWith(56, 78);
+    expect(nativeScrollTo).toHaveBeenCalledWith({ left: 56, top: 78, behavior: 'instant' });
     expect(scrolling.CanvasPosition).toEqual(vector2(56, 78));
 
     scrolling.destroy();
@@ -273,13 +273,13 @@ describe('scrolling frames', () => {
 
     const scrolling = createScrollingFrame();
 
-    scrolling.unsafeElement.scrollTo = vi.fn((left?: number | ScrollToOptions, top?: number) => {
-      if (typeof left !== 'number' || top === undefined) {
+    scrolling.unsafeElement.scrollTo = vi.fn((options?: number | ScrollToOptions) => {
+      if (typeof options !== 'object') {
         return;
       }
 
-      scrolling.unsafeElement.scrollLeft = Math.round(left);
-      scrolling.unsafeElement.scrollTop = Math.round(top);
+      scrolling.unsafeElement.scrollLeft = Math.round(options.left ?? 0);
+      scrolling.unsafeElement.scrollTop = Math.round(options.top ?? 0);
     });
 
     const controller = spring(scrolling);
