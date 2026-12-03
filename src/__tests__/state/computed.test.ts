@@ -91,6 +91,62 @@ describe('computed values', () => {
     expect(derive).toHaveBeenCalledTimes(4);
   });
 
+  it('skips an in-flight dependency callback after its last computed listener unsubscribes', () => {
+    const count = createObservableValue(1);
+    const derive = vi.fn(() => count.get() * 2);
+    const doubled = createComputedValue([count], derive);
+    const releaseFirst = count.onChange(() => releaseComputed());
+    const releaseComputed = doubled.onChange(() => undefined);
+    derive.mockClear();
+
+    count.set(2);
+
+    expect(derive).not.toHaveBeenCalled();
+    expect(doubled.get()).toBe(4);
+    releaseFirst();
+  });
+
+  it('initializes the cached value after dependencies have finished subscribing', () => {
+    const value = createObservableValue(1);
+    const dependency = {
+      get: value.get,
+      onChange: (listener: (next: number) => void) => {
+        value.set(2);
+
+        return value.onChange(listener);
+      },
+    };
+    const derived = createComputedValue([dependency], () => value.get() * 10);
+    const listener = vi.fn();
+    const unsubscribe = derived.onChange(listener);
+
+    expect(derived.get()).toBe(20);
+    expect(listener).not.toHaveBeenCalled();
+    value.set(3);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(30);
+    unsubscribe();
+  });
+
+  it('releases new dependency subscriptions if initial derivation throws', () => {
+    const value = createObservableValue(2);
+    const failure = new Error('Initial derivation failed.');
+    const unsubscribe = vi.fn();
+    const dependency = { get: value.get, onChange: () => unsubscribe };
+    const derive = vi
+      .fn(() => value.get() * 10)
+      .mockImplementationOnce(() => {
+        throw failure;
+      });
+    const derived = createComputedValue([dependency], derive);
+
+    expect(() => derived.onChange(() => undefined)).toThrow(failure);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+
+    const stop = derived.onChange(() => undefined);
+    expect(derived.get()).toBe(20);
+    stop();
+  });
+
   it('supports computed values as dependencies', () => {
     const count = createObservableValue(2);
     const doubled = createComputedValue([count], () => count.get() * 2);

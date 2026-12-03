@@ -1,10 +1,16 @@
-import { runCleanups } from '#internal/errors.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 
 import { createSignalEmitter, emitSignalSafely, type Unsubscribe } from './signal.js';
 import type { ReadonlyObservableValue } from './value.js';
 
 /** A readonly value derived from explicitly declared observable dependencies. */
 export type ComputedValue<T> = ReadonlyObservableValue<T>;
+
+type Observation<T> = {
+  value: T;
+  listenerCount: number;
+  stop: Unsubscribe;
+};
 
 /**
  * Creates a readonly derived value. Every observable read by derive must be included in
@@ -16,59 +22,49 @@ export function createComputedValue<T>(
 ): ComputedValue<T> {
   const sources = [...new Set(dependencies)];
   const changedSignal = createSignalEmitter<[T]>();
-  let currentValue!: T;
-  let observerCount = 0;
-  let sourceUnsubscribes: Unsubscribe[] = [];
+  let observation: Observation<T> | undefined;
 
-  const recompute = (): void => {
-    const nextValue = derive();
-
-    if (Object.is(currentValue, nextValue)) {
-      return;
-    }
-
-    currentValue = nextValue;
-    emitSignalSafely(changedSignal, currentValue);
-  };
-
-  const stopObservingSources = (): void => {
-    const unsubscribes = sourceUnsubscribes;
-    sourceUnsubscribes = [];
-    runCleanups(unsubscribes, 'Multiple computed dependencies failed to unsubscribe.');
-  };
-
-  const startObservingSources = (): void => {
-    currentValue = derive();
-
+  const startObservingSources = (): Observation<T> => {
+    let started: Observation<T> | undefined;
     const unsubscribes: Unsubscribe[] = [];
+    const stop = (): void =>
+      runCleanups(unsubscribes, 'Multiple computed dependencies failed to unsubscribe.');
 
-    try {
-      for (const source of sources) {
-        unsubscribes.push(source.onChange(recompute));
-      }
-    } catch (error) {
-      try {
-        runCleanups(unsubscribes, 'Multiple computed dependencies failed to unsubscribe.');
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          'Computed subscription and cleanup failed.',
-        );
+    const recompute = (): void => {
+      // Sources can deliver from an earlier emission after this observation has ended.
+      if (!started || observation !== started) {
+        return;
       }
 
-      throw error;
-    }
+      const next = derive();
 
-    sourceUnsubscribes = unsubscribes;
+      if (observation !== started || Object.is(started.value, next)) {
+        return;
+      }
+
+      started.value = next;
+      emitSignalSafely(changedSignal, next);
+    };
+
+    return withCleanupOnError(
+      () => {
+        for (const source of sources) {
+          unsubscribes.push(source.onChange(recompute));
+        }
+
+        started = { value: derive(), listenerCount: 0, stop };
+
+        return started;
+      },
+      stop,
+      'Computed subscription and cleanup failed.',
+    );
   };
 
   const onChange = (listener: (value: T) => void): Unsubscribe => {
-    if (observerCount === 0) {
-      startObservingSources();
-    }
-
+    const current = (observation ??= startObservingSources());
     const unsubscribeSignal = changedSignal.subscribe(listener);
-    observerCount += 1;
+    current.listenerCount += 1;
 
     let subscribed = true;
 
@@ -79,16 +75,17 @@ export function createComputedValue<T>(
 
       subscribed = false;
       unsubscribeSignal();
-      observerCount -= 1;
+      current.listenerCount -= 1;
 
-      if (observerCount === 0) {
-        stopObservingSources();
+      if (current.listenerCount === 0) {
+        observation = undefined;
+        current.stop();
       }
     };
   };
 
   return Object.freeze({
-    get: () => (observerCount === 0 ? derive() : currentValue),
+    get: () => (observation ? observation.value : derive()),
     onChange,
   });
 }
