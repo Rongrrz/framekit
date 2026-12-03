@@ -5,11 +5,7 @@ import type { ObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 
 import { isTextEntry } from './composite-keyboard.js';
-import {
-  bindKeyedChildren,
-  validateChildView,
-  type KeyedChildrenOptions,
-} from './keyed-children.js';
+import { bindOwnedChildren, type KeyedChildrenOptions } from './keyed-children.js';
 import type { RowObserver } from './virtual-list-measurement.js';
 import type { VirtualListModel, VirtualListEntry } from './virtual-list-model.js';
 
@@ -29,42 +25,21 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
   let visible: readonly VirtualListEntry<Item>[] = [];
   const visibleChanged = createSignalEmitter<[readonly VirtualListEntry<Item>[]]>();
   const views = new Map<string | number, Node>();
-  bindKeyedChildren(
+  bindOwnedChildren(
     content,
     { get: () => visible, onChange: visibleChanged.subscribe },
     {
       key: (entry) => entry.key,
 
-      create: (entry) => {
-        const node = options.create(entry.item);
-
-        validateChildView(content, node, new Set(views.values()));
-
-        if (!node.unsafeElement.id) {
-          nextRowId += 1;
-          node.unsafeElement.id = `framekit-option-${nextRowId}`;
-        }
-
-        node.unsafeElement.setAttribute('role', 'option');
-        node.unsafeElement.tabIndex = -1;
-        node.on('click', (event) => {
-          if (!isTextEntry(event.target)) {
-            options.selection.set(entry.key);
-            viewport.focus({ preventScroll: true });
-          }
-        });
-        views.set(entry.key, node);
-        observation.observeRow(node.unsafeElement, entry.key);
-        node.onDestroy(() => {
-          observation.unobserveRow(node.unsafeElement);
-          views.delete(entry.key);
-        });
-
-        return node;
-      },
+      create: (entry) => options.create(entry.item),
 
       update: (node, entry) => {
         options.update?.(node, entry.item, entry.index);
+
+        if (content.isDestroyed()) {
+          return;
+        }
+
         node.setProperties({
           Position: udim2(0, 0, 0, offsetAt(entry.index)),
           Size: measured
@@ -74,6 +49,35 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
         node.unsafeElement.setAttribute('aria-posinset', String(entry.index + 1));
         node.unsafeElement.setAttribute('aria-setsize', String(model.entries.length));
       },
+    },
+    (node, entry) => {
+      const row = node.unsafeElement;
+
+      if (!row.id) {
+        nextRowId += 1;
+        row.id = `framekit-option-${nextRowId}`;
+      }
+
+      row.setAttribute('role', 'option');
+      row.tabIndex = -1;
+      node.on('click', (event) => {
+        if (isTextEntry(event.target)) {
+          return;
+        }
+
+        options.selection.set(entry.key);
+
+        if (!content.isDestroyed()) {
+          viewport.focus({ preventScroll: true });
+        }
+      });
+
+      views.set(entry.key, node);
+      node.onDestroy(() => {
+        views.delete(entry.key);
+        observation.unobserveRow(row);
+      });
+      observation.observeRow(row, entry.key);
     },
   );
 

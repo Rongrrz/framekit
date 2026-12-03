@@ -53,6 +53,42 @@ it('rejects an ancestor returned by a factory without destroying caller-owned hi
   ancestor.destroy();
 });
 
+it('destroys an unattached view returned after its factory destroys the parent', () => {
+  const parent = createFrame();
+  const view = createFrame();
+  const dispose = bindKeyedChildren(parent, createObservableValue([1]), {
+    key: (id) => id,
+    create: () => {
+      parent.destroy();
+
+      return view;
+    },
+  });
+
+  expect(view.isDestroyed()).toBe(true);
+  expect(() => dispose()).not.toThrow();
+});
+
+it('keeps a former ancestor caller-owned if the factory destroys the parent before returning it', () => {
+  const ancestor = createFrame();
+  const parent = createFrame();
+  parent.Parent = ancestor;
+
+  expect(() =>
+    bindKeyedChildren(parent, createObservableValue([1]), {
+      key: (id) => id,
+      create: () => {
+        parent.destroy();
+
+        return ancestor;
+      },
+    }),
+  ).toThrow(/ancestor/);
+
+  expect(ancestor.isDestroyed()).toBe(false);
+  ancestor.destroy();
+});
+
 it('retains keyed identities, updates views, orders children, and disposes exactly once', () => {
   const parent = createFrame();
   const layout = createUIListLayout();

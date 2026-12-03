@@ -248,6 +248,33 @@ it('rejects caller-owned rows without mutating or destroying them', () => {
   parent.destroy();
 });
 
+it('releases an unattached row returned after its factory destroys the viewport', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue<readonly number[]>([1]);
+  const row = createTextLabel();
+  const list = bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => id,
+    selection: createObservableValue<string | number | undefined>(undefined),
+    create: (id) => {
+      if (id === 2) {
+        viewport.destroy();
+
+        return row;
+      }
+
+      return createTextLabel();
+    },
+  });
+
+  source.set([2]);
+
+  expect(row.isDestroyed()).toBe(true);
+  expect(row.unsafeElement.hasAttribute('role')).toBe(false);
+  expect(viewport.unsafeElement.hasAttribute('role')).toBe(false);
+  expect(() => list.dispose()).not.toThrow();
+});
+
 it('accepts measured-row estimates and preserves caller height and automatic sizing', () => {
   const viewport = createScrollingFrame();
   Object.defineProperty(viewport.unsafeElement, 'clientHeight', { value: 160 });

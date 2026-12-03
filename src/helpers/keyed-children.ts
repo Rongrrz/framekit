@@ -24,6 +24,14 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
   parent: GuiElement,
   source: ReadonlyObservableValue<readonly Item[]>,
   options: KeyedChildrenOptions<Item, Node>,
+): Unsubscribe => bindOwnedChildren(parent, source, options);
+
+/** Runs collection-specific setup after taking ownership of each validated factory result. */
+export const bindOwnedChildren = <Item, Node extends GuiElement>(
+  parent: GuiElement,
+  source: ReadonlyObservableValue<readonly Item[]>,
+  options: KeyedChildrenOptions<Item, Node>,
+  initialize?: (node: Node, item: Item) => void,
 ): Unsubscribe => {
   let views = new Map<string | number, Node>();
   let disposed = false;
@@ -53,6 +61,10 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
 
     const keys = items.map(options.key);
 
+    if (disposed) {
+      return;
+    }
+
     if (new Set(keys).size !== keys.length) {
       throw new TypeError('Keyed children require unique keys.');
     }
@@ -64,26 +76,36 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
     try {
       for (const [index, item] of items.entries()) {
         const key = keys[index]!;
-        let node = views.get(key);
+        const retained = views.get(key);
+        let node: Node;
 
-        if (node) {
+        if (retained) {
+          node = retained;
+
           if (node.isDestroyed() || node.Parent !== parent) {
             throw new Error('A keyed child was destroyed or reparented outside its binding.');
           }
         } else {
+          // Destruction clears Parent links while the caller's factory is still running.
+          const previousAncestors = collectAncestors(parent);
           node = options.create(item);
-
-          validateChildView(parent, node, identities);
-
+          const ancestors = parent.isDestroyed() ? previousAncestors : collectAncestors(parent);
+          validateChildView(node, identities, ancestors);
           created.push(node);
           identities.add(node);
+
+          if (!disposed) {
+            initialize?.(node, item);
+          }
         }
 
-        next.set(key, node);
-        options.update?.(node, item, index);
+        if (!disposed) {
+          next.set(key, node);
+          options.update?.(node, item, index);
+        }
 
         if (disposed) {
-          destroyViews(created);
+          destroyViews(created.splice(0));
 
           return;
         }
@@ -131,21 +153,28 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
   );
 };
 
-/** Checks ownership before a collection adds attributes, listeners, or cleanup to a view. */
-export const validateChildView = (
-  parent: GuiElement,
+const validateChildView = (
   node: GuiElement,
   existing: ReadonlySet<GuiElement>,
+  ancestors: readonly Instance[],
 ): void => {
   if (node.isDestroyed() || node.Parent || existing.has(node)) {
     throw new TypeError('A child factory must return a unique, live, unattached view.');
   }
 
-  for (let ancestor: Instance | undefined = parent; ancestor; ancestor = ancestor.Parent) {
-    if (ancestor === node) {
-      throw new TypeError('A child factory cannot return its parent or an ancestor.');
-    }
+  if (ancestors.includes(node)) {
+    throw new TypeError('A child factory cannot return its parent or an ancestor.');
   }
+};
+
+const collectAncestors = (node: Instance): Instance[] => {
+  const ancestors: Instance[] = [];
+
+  for (let current: Instance | undefined = node; current; current = current.Parent) {
+    ancestors.push(current);
+  }
+
+  return ancestors;
 };
 
 const destroyViews = (nodes: readonly GuiElement[]): void => {
