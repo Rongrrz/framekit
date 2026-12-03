@@ -387,6 +387,58 @@ test('a cancelled native menu opening preserves its position, semantics, and out
   expect(state.retry).toEqual({ open: true, expanded: 'true', commandFocused: true });
 });
 
+test('menu navigation respects nested text editing and focus moved by a command', async ({
+  page,
+}) => {
+  const state = await page.evaluate(() => {
+    const { bindMenu, createFrame, createTextButton, createTextInput } = window.framekit;
+    const trigger = createFrame();
+    trigger.unsafeElement.tabIndex = 0;
+    const editor = createTextInput();
+    editor.Parent = trigger;
+    const outside = createTextInput();
+    const menu = createFrame();
+    menu.Parent = trigger;
+    const command = createTextButton();
+    command.Parent = menu;
+    document.body.append(trigger.unsafeElement, outside.unsafeElement);
+    command.onClick(() => outside.focus());
+    const controller = bindMenu(trigger, menu, [command]);
+
+    editor.focus();
+    const keydown = new KeyboardEvent('keydown', {
+      key: 'ArrowDown',
+      bubbles: true,
+      cancelable: true,
+    });
+    editor.unsafeElement.dispatchEvent(keydown);
+    const edit = {
+      keyHandled: keydown.defaultPrevented,
+      menuOpened: menu.unsafeElement.matches(':popover-open'),
+      editorFocused: document.activeElement === editor.unsafeElement,
+    };
+
+    editor.unsafeElement.click();
+    const editorClickOpened = menu.unsafeElement.matches(':popover-open');
+    controller.open();
+    command.unsafeElement.click();
+
+    return {
+      edit,
+      editorClickOpened,
+      menuClosed: !menu.unsafeElement.matches(':popover-open'),
+      outsideFocused: document.activeElement === outside.unsafeElement,
+    };
+  });
+
+  expect(state).toEqual({
+    edit: { keyHandled: false, menuOpened: false, editorFocused: true },
+    editorClickOpened: false,
+    menuClosed: true,
+    outsideFocused: true,
+  });
+});
+
 test('invalid initial dialog focus fails before opening a modal or moving focus', async ({
   page,
 }) => {
@@ -425,4 +477,84 @@ test('invalid initial dialog focus fails before opening a modal or moving focus'
   });
 
   expect(result).toEqual({ rejected: true, open: false, focusKept: true });
+});
+
+test('a failed dialog opening leaves later focus alone and can be retried', async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const { bindDialog, createFrame, createTextButton } = window.framekit;
+    const dialog = createFrame({ TagName: 'dialog' });
+    const input = createTextButton();
+    input.Parent = dialog;
+    const opener = createTextButton();
+    const outside = createTextButton();
+    document.body.append(opener.unsafeElement, outside.unsafeElement);
+    opener.focus();
+    const controller = bindDialog(dialog, { initialFocus: input });
+    let failed = false;
+
+    try {
+      controller.open(opener);
+    } catch (error) {
+      failed = error instanceof DOMException && error.name === 'InvalidStateError';
+    }
+
+    outside.focus();
+    controller.close();
+    const outsideStillFocused = document.activeElement === outside.unsafeElement;
+
+    document.body.append(dialog.unsafeElement);
+    controller.open(opener);
+    const openedAndFocusedInput = document.activeElement === input.unsafeElement;
+    controller.close();
+
+    return {
+      failed,
+      outsideStillFocused,
+      openedAndFocusedInput,
+      restoredOpener: document.activeElement === opener.unsafeElement,
+    };
+  });
+
+  expect(state).toEqual({
+    failed: true,
+    outsideStillFocused: true,
+    openedAndFocusedInput: true,
+    restoredOpener: true,
+  });
+});
+
+test('a focus callback can reopen a closing dialog with a different opener', async ({ page }) => {
+  const state = await page.evaluate(() => {
+    const { bindDialog, createFrame, createTextButton } = window.framekit;
+    const dialog = createFrame({ TagName: 'dialog' });
+    const command = createTextButton();
+    command.Parent = dialog;
+    const priorFocus = createTextButton();
+    const firstOpener = createTextButton();
+    const secondOpener = createTextButton();
+    document.body.append(
+      priorFocus.unsafeElement,
+      firstOpener.unsafeElement,
+      secondOpener.unsafeElement,
+      dialog.unsafeElement,
+    );
+
+    priorFocus.focus();
+    const controller = bindDialog(dialog, { initialFocus: command });
+    controller.open(firstOpener);
+    priorFocus.on('focus', () => controller.open(secondOpener), { once: true });
+    controller.close();
+
+    const reopened = (dialog.unsafeElement as HTMLDialogElement).open;
+    const focusedCommand = document.activeElement === command.unsafeElement;
+    controller.close();
+
+    return {
+      reopened,
+      focusedCommand,
+      restoredSecondOpener: document.activeElement === secondOpener.unsafeElement,
+    };
+  });
+
+  expect(state).toEqual({ reopened: true, focusedCommand: true, restoredSecondOpener: true });
 });

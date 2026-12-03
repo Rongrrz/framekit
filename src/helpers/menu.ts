@@ -6,7 +6,7 @@ import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
 import type { Vector2 } from '#values/vector2.js';
 
-import { canHandleCompositeKey, createTypeahead } from './composite-keyboard.js';
+import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
 
 let nextMenuId = 0;
 
@@ -24,12 +24,14 @@ export const bindMenu = (
   menu: GuiObject,
   items: readonly GuiElement[],
 ): MenuController => {
+  const triggerElement = trigger.unsafeElement;
   const element = menu.unsafeElement;
+  const document = element.ownerDocument;
 
   if (
     trigger.isDestroyed() ||
     menu.isDestroyed() ||
-    trigger.unsafeElement.ownerDocument !== element.ownerDocument ||
+    triggerElement.ownerDocument !== document ||
     items.length === 0 ||
     new Set(items).size !== items.length ||
     items.some(
@@ -39,11 +41,11 @@ export const bindMenu = (
     throw new TypeError('Menu items must be descendants of the menu.');
   }
 
-  installFrameKitStyles({ ownerDocument: element.ownerDocument });
+  installFrameKitStyles({ ownerDocument: document });
 
   const typeahead = createTypeahead((item: GuiElement) => item.unsafeElement.textContent ?? '');
 
-  const restoreTrigger = preserveAttributes(trigger.unsafeElement, [
+  const restoreTrigger = preserveAttributes(triggerElement, [
     'aria-haspopup',
     'aria-expanded',
     'aria-controls',
@@ -60,16 +62,16 @@ export const bindMenu = (
       nextMenuId += 1;
       element.id = `framekit-menu-${nextMenuId}`;
     } while (
-      element.ownerDocument.getElementById(element.id) &&
-      element.ownerDocument.getElementById(element.id) !== element
+      document.getElementById(element.id) &&
+      document.getElementById(element.id) !== element
     );
   }
 
-  trigger.unsafeElement.setAttribute('aria-controls', element.id);
+  triggerElement.setAttribute('aria-controls', element.id);
   element.setAttribute('role', 'menu');
   element.popover = 'auto';
-  trigger.unsafeElement.setAttribute('aria-haspopup', 'menu');
-  trigger.unsafeElement.setAttribute('aria-expanded', 'false');
+  triggerElement.setAttribute('aria-haspopup', 'menu');
+  triggerElement.setAttribute('aria-expanded', 'false');
   items.forEach((item) => {
     item.unsafeElement.setAttribute('role', 'menuitem');
     item.unsafeElement.tabIndex = -1;
@@ -94,15 +96,15 @@ export const bindMenu = (
       element.hidePopover();
     }
 
-    trigger.unsafeElement.setAttribute('aria-expanded', 'false');
+    triggerElement.setAttribute('aria-expanded', 'false');
 
-    if (wasOpen && restore && !trigger.isDestroyed() && trigger.unsafeElement.isConnected) {
+    if (wasOpen && restore && !trigger.isDestroyed() && triggerElement.isConnected) {
       trigger.focus();
     }
   };
 
   const placeInsideViewport = (x: number, y: number, aboveTrigger?: number): void => {
-    const window = element.ownerDocument.defaultView!;
+    const window = document.defaultView!;
     const menuBounds = element.getBoundingClientRect();
     const left = Math.max(0, Math.min(x, window.innerWidth - menuBounds.width));
     const maxTop = window.innerHeight - menuBounds.height;
@@ -120,7 +122,7 @@ export const bindMenu = (
       throw new Error('Menu binding has been disposed.');
     }
 
-    const bounds = trigger.unsafeElement.getBoundingClientRect();
+    const bounds = triggerElement.getBoundingClientRect();
     const x = position?.X ?? bounds.left;
     const y = position?.Y ?? bounds.bottom;
     const previousPosition = menu.Position;
@@ -158,7 +160,7 @@ export const bindMenu = (
         placeInsideViewport(x, y, position ? undefined : bounds.top);
 
         if (!disposed && isOpen()) {
-          trigger.unsafeElement.setAttribute('aria-expanded', 'true');
+          triggerElement.setAttribute('aria-expanded', 'true');
           enabled()[0]?.focus();
         }
       },
@@ -180,7 +182,15 @@ export const bindMenu = (
   };
 
   const stops = [
-    trigger.on('click', () => {
+    trigger.on('click', (event) => {
+      if (
+        event.defaultPrevented ||
+        (event.target !== triggerElement && isTextEntry(event.target)) ||
+        event.composedPath().includes(element)
+      ) {
+        return;
+      }
+
       if (isOpen()) {
         close();
       } else {
@@ -188,16 +198,24 @@ export const bindMenu = (
       }
     }),
     trigger.on('keydown', (event) => {
+      if (
+        event.defaultPrevented ||
+        (event.target !== triggerElement && !canHandleCompositeKey(event)) ||
+        event.composedPath().includes(element)
+      ) {
+        return;
+      }
+
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         open();
 
-        if (event.key === 'ArrowUp') {
+        if (!disposed && isOpen() && event.key === 'ArrowUp') {
           enabled().at(-1)?.focus();
         }
       }
     }),
-    menu.on('toggle', () => trigger.unsafeElement.setAttribute('aria-expanded', String(isOpen()))),
+    menu.on('toggle', () => triggerElement.setAttribute('aria-expanded', String(isOpen()))),
     menu.on(
       'click',
       (event) => {
@@ -212,7 +230,9 @@ export const bindMenu = (
     ),
     menu.on('click', (event) => {
       if (enabled().some((item) => item.unsafeElement.contains(event.target as Node))) {
-        close();
+        const active = document.activeElement;
+        // A command may move focus to another control before its click reaches the menu.
+        close(active === document.body || element.contains(active));
       }
     }),
     menu.on('keydown', (event) => {
@@ -236,9 +256,7 @@ export const bindMenu = (
 
       const controls = enabled();
 
-      const index = controls.findIndex(
-        (item) => item.unsafeElement === element.ownerDocument.activeElement,
-      );
+      const index = controls.findIndex((item) => item.unsafeElement === document.activeElement);
 
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -278,7 +296,7 @@ export const bindMenu = (
       [
         unregisterTrigger,
         unregisterMenu,
-        () => close(element.contains(element.ownerDocument.activeElement)),
+        () => close(element.contains(document.activeElement)),
         ...stops,
         restoreTrigger,
         restoreMenu,

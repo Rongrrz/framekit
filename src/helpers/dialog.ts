@@ -1,4 +1,5 @@
 import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
+import { runCleanups } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 
 /** Native modal lifetime and optional initial focus; label the dialog with aria-label or aria-labelledby. */
@@ -11,6 +12,11 @@ export type DialogController = Readonly<{
   dispose(): void;
 }>;
 
+type DialogFocus = Readonly<{
+  opener: Element | null;
+  previousFocus: Element | null;
+}>;
+
 /** Uses a native dialog for top-layer rendering, background inertness, and nested modal focus. */
 export const bindDialog = (node: GuiElement, options: DialogOptions = {}): DialogController => {
   const element = node.unsafeElement;
@@ -20,47 +26,50 @@ export const bindDialog = (node: GuiElement, options: DialogOptions = {}): Dialo
   }
 
   const dialog = element as HTMLDialogElement;
-  installFrameKitStyles({ ownerDocument: element.ownerDocument });
+  const document = element.ownerDocument;
+  installFrameKitStyles({ ownerDocument: document });
 
-  let opener: HTMLElement | undefined;
-  let previousFocus: Element | null = null;
+  let focus: DialogFocus | undefined;
   let disposed = false;
 
-  const restoreFocus = (): void => {
-    if (opener?.isConnected) {
-      opener.focus({ preventScroll: true });
+  const finishClose = (closing: DialogFocus | undefined, preserveOutsideFocus: boolean): void => {
+    if (!closing || focus !== closing || dialog.open) {
+      return;
     }
 
-    opener = undefined;
-    previousFocus = null;
+    focus = undefined;
+    const active = document.activeElement;
+
+    // Native close is queued. The caller may have focused a different element in the meantime.
+    if (
+      preserveOutsideFocus &&
+      active !== closing.previousFocus &&
+      active !== document.body &&
+      !dialog.contains(active)
+    ) {
+      return;
+    }
+
+    const { opener } = closing;
+
+    if (opener?.isConnected && 'focus' in opener && typeof opener.focus === 'function') {
+      opener.focus({ preventScroll: true });
+    }
   };
 
   const close = (): void => {
-    if (dialog.open) {
+    const closing = focus;
+    const wasOpen = dialog.open;
+
+    if (wasOpen) {
       dialog.close();
     }
 
-    restoreFocus();
+    finishClose(closing, !wasOpen);
   };
 
   const stops = [
-    node.on('close', () => {
-      if (!dialog.open) {
-        const active = element.ownerDocument.activeElement;
-
-        // Native close is queued. Preserve focus deliberately moved after the dialog closed.
-        if (
-          active === previousFocus ||
-          active === element.ownerDocument.body ||
-          dialog.contains(active)
-        ) {
-          restoreFocus();
-        } else {
-          opener = undefined;
-          previousFocus = null;
-        }
-      }
-    }),
+    node.on('close', () => finishClose(focus, true)),
     // Escape belongs to the native topmost dialog, not document-level popover handlers.
     node.on('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -75,9 +84,7 @@ export const bindDialog = (node: GuiElement, options: DialogOptions = {}): Dialo
     }
 
     disposed = true;
-    unregisterDestroy();
-    stops.forEach((stop) => stop());
-    close();
+    runCleanups([unregisterDestroy, ...stops, close], 'Multiple dialog cleanups failed.');
   };
 
   const unregisterDestroy = node.onDestroy(dispose);
@@ -92,27 +99,57 @@ export const bindDialog = (node: GuiElement, options: DialogOptions = {}): Dialo
         return;
       }
 
+      const initialFocus = options.initialFocus;
+
       if (
-        options.initialFocus &&
-        (options.initialFocus.isDestroyed() || !dialog.contains(options.initialFocus.unsafeElement))
+        initialFocus &&
+        (initialFocus.isDestroyed() || !dialog.contains(initialFocus.unsafeElement))
       ) {
         throw new TypeError('Initial focus must be a live descendant of the dialog.');
       }
 
-      if (
-        trigger &&
-        (trigger.isDestroyed() || trigger.unsafeElement.ownerDocument !== element.ownerDocument)
-      ) {
+      if (trigger && (trigger.isDestroyed() || trigger.unsafeElement.ownerDocument !== document)) {
         throw new TypeError('The dialog opener must be live and belong to the same document.');
       }
 
-      previousFocus = element.ownerDocument.activeElement;
-      opener = trigger?.unsafeElement ?? (previousFocus as HTMLElement | undefined);
-      dialog.showModal();
-      options.initialFocus?.focus();
+      const previousFocus = document.activeElement;
+      const opening = { opener: trigger?.unsafeElement ?? previousFocus, previousFocus };
+      focus = opening;
+
+      try {
+        dialog.showModal();
+      } catch (error) {
+        if (focus === opening) {
+          focus = undefined;
+        }
+
+        throw error;
+      }
+
+      if (focus !== opening) {
+        return;
+      }
+
+      if (!dialog.open) {
+        focus = undefined;
+        return;
+      }
+
+      // Native focus events can run caller code before showModal returns.
+      if (
+        initialFocus &&
+        !initialFocus.isDestroyed() &&
+        dialog.contains(initialFocus.unsafeElement)
+      ) {
+        initialFocus.focus();
+      }
     },
 
-    close,
+    close: () => {
+      if (!disposed) {
+        close();
+      }
+    },
     dispose,
   });
 };
