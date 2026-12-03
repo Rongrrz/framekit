@@ -1,15 +1,15 @@
 import { throwCollectedErrors } from '#internal/errors.js';
 
-/** Lets the current reconciliation finish before applying the latest queued collection. */
-export const serializeCollectionUpdates = <Item>(
-  reconcile: (items: readonly Item[]) => void,
+/** Lets the current update finish before applying the latest queued value. */
+export const serializeLatestUpdate = <Value>(
+  apply: (value: Value) => void,
   errorMessage: string,
-): ((items: readonly Item[]) => void) => {
-  let pending: readonly Item[] | undefined;
+): ((value: Value) => void) => {
+  let pending: { value: Value } | undefined;
   let updating = false;
 
-  return (items): void => {
-    pending = items;
+  return (value): void => {
+    pending = { value };
 
     if (updating) {
       return;
@@ -20,13 +20,13 @@ export const serializeCollectionUpdates = <Item>(
 
     try {
       while (pending) {
-        const next = pending;
+        const next = pending.value;
         pending = undefined;
 
         try {
-          reconcile(next);
+          apply(next);
         } catch (error) {
-          // A failed reconciliation can still have queued a usable replacement.
+          // A failed update can still have queued a usable replacement.
           errors.push(error);
         }
       }

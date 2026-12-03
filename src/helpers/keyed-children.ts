@@ -4,7 +4,7 @@ import type { Instance } from '#internal/runtime/node/instance.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
 
-import { serializeCollectionUpdates } from './collection-updates.js';
+import { serializeLatestUpdate } from './latest-update.js';
 import { watchCurrentValue } from './owned-value.js';
 
 /** Factories produce unattached views; the binding owns their placement and destruction. */
@@ -136,7 +136,7 @@ export const bindOwnedChildren = <Item, Node extends GuiElement>(
     }
   };
 
-  const update = serializeCollectionUpdates(reconcile, 'Multiple keyed children updates failed.');
+  const update = serializeLatestUpdate(reconcile, 'Multiple keyed children updates failed.');
 
   return withCleanupOnError(
     () => {

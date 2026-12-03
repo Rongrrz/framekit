@@ -9,8 +9,8 @@ import type { ObservableValue, ReadonlyObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 import { vector2 } from '#values/vector2.js';
 
-import { serializeCollectionUpdates } from './collection-updates.js';
 import type { KeyedChildrenOptions } from './keyed-children.js';
+import { serializeLatestUpdate } from './latest-update.js';
 import { watchCurrentValue } from './owned-value.js';
 import { bindVirtualListKeyboard } from './virtual-list-keyboard.js';
 import {
@@ -274,10 +274,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     render();
   };
 
-  const updateSource = serializeCollectionUpdates(
-    reconcile,
-    'Multiple virtual list updates failed.',
-  );
+  const updateSource = serializeLatestUpdate(reconcile, 'Multiple virtual list updates failed.');
   const stops: (() => void)[] = [];
 
   const dispose = (): void => {

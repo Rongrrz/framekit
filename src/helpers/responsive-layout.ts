@@ -1,8 +1,10 @@
 import { createRealmAbortController } from '#internal/dom/environment.js';
+import { withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertNonNegativeFinite } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
 
+import { serializeLatestUpdate } from './latest-update.js';
 import { observeSize } from './observe-size.js';
 
 /** Size and breakpoint details supplied when a container layout becomes active. */
@@ -73,30 +75,19 @@ function bindViewportLayout(
     throw new Error('Responsive layout requires a document with a window.');
   }
 
+  const listenerController = createRealmAbortController(owner.unsafeElement);
+  const { signal } = listenerController;
   let currentLayout: ViewportLayout | undefined;
-
-  const updateLayout = (): void => {
-    const nextLayout = ownerWindow.innerWidth < options.breakpoint ? 'mobile' : 'desktop';
-
-    if (nextLayout === currentLayout) {
+  const applyLayout = serializeLatestUpdate((next: ViewportLayout) => {
+    if (signal.aborted || owner.isDestroyed() || next === currentLayout) {
       return;
     }
 
-    currentLayout = nextLayout;
-    options[nextLayout]();
-  };
-
-  updateLayout();
-
-  if (owner.isDestroyed()) {
-    return noop;
-  }
-
-  const listenerController = createRealmAbortController(owner.unsafeElement);
-  ownerWindow.addEventListener('resize', updateLayout, {
-    signal: listenerController.signal,
-  });
-
+    currentLayout = next;
+    options[next]();
+  }, 'Multiple viewport layouts failed to apply.');
+  const updateLayout = (): void =>
+    applyLayout(ownerWindow.innerWidth < options.breakpoint ? 'mobile' : 'desktop');
   const unregisterDestroy = owner.onDestroy(dispose);
 
   function dispose(): void {
@@ -104,7 +95,16 @@ function bindViewportLayout(
     unregisterDestroy();
   }
 
-  return dispose;
+  return withCleanupOnError(
+    () => {
+      ownerWindow.addEventListener('resize', updateLayout, { signal });
+      updateLayout();
+
+      return dispose;
+    },
+    dispose,
+    'Responsive layout setup and cleanup failed.',
+  );
 }
 
 function bindContainerLayout(
@@ -121,32 +121,28 @@ function bindContainerLayout(
     throw new TypeError('Responsive layout owner and container must belong to the same document.');
   }
 
-  validateBreakpoints(options.breakpoints);
+  const breakpoints = options.breakpoints;
+  validateBreakpoints(breakpoints);
 
-  let currentBreakpointIndex: number | undefined;
+  let currentBreakpoint: ResponsiveLayoutBreakpoint | undefined;
 
   return observeSize(
     owner,
     (size) => {
-      const nextBreakpointIndex = options.breakpoints.findIndex(
+      const next = breakpoints.find(
         ({ maxWidth }) => maxWidth === undefined || size.X <= maxWidth,
-      );
+      )!;
 
-      if (nextBreakpointIndex === currentBreakpointIndex) {
+      if (next === currentBreakpoint) {
         return;
       }
 
-      const previousBreakpoint =
-        currentBreakpointIndex === undefined
-          ? undefined
-          : options.breakpoints[currentBreakpointIndex];
-
-      const breakpoint = options.breakpoints[nextBreakpointIndex]!;
-      currentBreakpointIndex = nextBreakpointIndex;
-      breakpoint.apply({
+      const previousBreakpoint = currentBreakpoint;
+      currentBreakpoint = next;
+      next.apply({
         width: size.X,
         height: size.Y,
-        breakpoint,
+        breakpoint: next,
         previousBreakpoint,
       });
     },
@@ -191,5 +187,3 @@ function validateBreakpoints(
     throw new TypeError('Responsive layout maxWidth values must be strictly increasing.');
   }
 }
-
-const noop = (): void => undefined;

@@ -1,4 +1,5 @@
 import { createRealmAbortController } from '#internal/dom/environment.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Unsubscribe } from '#state/signal.js';
 import { vector2, type Vector2 } from '#values/vector2.js';
@@ -34,26 +35,24 @@ export const observeSize = (
   let disposed = false;
   const stops: Unsubscribe[] = [];
 
+  const cancelFrame = (): void => {
+    if (frame !== undefined) {
+      window.cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+  };
+
   const dispose = (): void => {
     if (disposed) {
       return;
     }
 
     disposed = true;
-
-    if (frame !== undefined) {
-      window.cancelAnimationFrame(frame);
-    }
-
-    for (const stop of stops) {
-      stop();
-    }
+    runCleanups([cancelFrame, ...stops], 'Multiple size observation cleanups failed.');
   };
 
   const deliver = (): void => {
-    frame = undefined;
-
-    if (disposed) {
+    if (disposed || owner.isDestroyed() || (observe !== 'Viewport' && observe.isDestroyed())) {
       return;
     }
 
@@ -72,40 +71,43 @@ export const observeSize = (
 
   const schedule = (): void => {
     if (!disposed && frame === undefined) {
-      frame = window.requestAnimationFrame(deliver);
+      frame = window.requestAnimationFrame(() => {
+        frame = undefined;
+        deliver();
+      });
     }
   };
 
   stops.push(owner.onDestroy(dispose));
 
-  try {
-    if (observe === 'Viewport') {
-      const controller = createRealmAbortController(element);
-      window.addEventListener('resize', schedule, { signal: controller.signal });
-      stops.push(() => controller.abort());
-    } else {
-      const Constructor = window.ResizeObserver ?? globalThis.ResizeObserver;
+  return withCleanupOnError(
+    () => {
+      if (observe === 'Viewport') {
+        const controller = createRealmAbortController(element);
+        stops.push(() => controller.abort());
+        window.addEventListener('resize', schedule, { signal: controller.signal });
+      } else {
+        const Constructor = window.ResizeObserver ?? globalThis.ResizeObserver;
 
-      if (typeof Constructor !== 'function') {
-        throw new Error('Size observation requires ResizeObserver.');
+        if (typeof Constructor !== 'function') {
+          throw new Error('Size observation requires ResizeObserver.');
+        }
+
+        const observer = new Constructor(schedule);
+        stops.push(() => observer.disconnect());
+
+        if (observe !== owner) {
+          stops.push(observe.onDestroy(dispose));
+        }
+
+        observer.observe(observe.unsafeElement, { box: 'border-box' });
       }
 
-      const observer = new Constructor(schedule);
-      stops.push(() => observer.disconnect());
+      deliver();
 
-      if (observe !== owner) {
-        stops.push(observe.onDestroy(dispose));
-      }
-
-      observer.observe(observe.unsafeElement, { box: 'border-box' });
-    }
-
-    deliver();
-  } catch (error) {
-    dispose();
-
-    throw error;
-  }
-
-  return dispose;
+      return dispose;
+    },
+    dispose,
+    'Size observation setup and cleanup failed.',
+  );
 };

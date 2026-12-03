@@ -43,6 +43,34 @@ describe('responsive layouts', () => {
     expect(desktop).toHaveBeenCalledOnce();
   });
 
+  it.each(['initial application', 'a later resize'] as const)(
+    'finishes the latest viewport layout when %s dispatches a resize',
+    (when) => {
+      const owner = createFrame();
+      const desktop = vi.fn(() => {
+        owner.Name = 'Desktop';
+      });
+      const mobile = vi.fn(() => {
+        vi.stubGlobal('innerWidth', 900);
+        window.dispatchEvent(new Event('resize'));
+        owner.Name = 'Mobile';
+      });
+
+      vi.stubGlobal('innerWidth', when === 'initial application' ? 640 : 900);
+      bindResponsiveLayout(owner, { breakpoint: 700, mobile, desktop });
+
+      if (when === 'a later resize') {
+        vi.stubGlobal('innerWidth', 640);
+        window.dispatchEvent(new Event('resize'));
+      }
+
+      expect(mobile).toHaveBeenCalledOnce();
+      expect(desktop).toHaveBeenCalledTimes(when === 'initial application' ? 1 : 2);
+      expect(owner.Name).toBe('Desktop');
+      owner.destroy();
+    },
+  );
+
   it('uses the owner document viewport rather than the global window', () => {
     const iframe = document.createElement('iframe');
     iframe.srcdoc = '<!doctype html><html><head></head><body></body></html>';

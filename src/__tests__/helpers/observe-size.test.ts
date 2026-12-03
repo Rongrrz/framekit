@@ -1,4 +1,5 @@
 import { createFrame, observeSize, vector2 } from 'framekit';
+import { inspectInstance } from 'framekit/devtools';
 import { expect, it, vi } from 'vitest';
 
 import { setupAnimationClock } from '../support/animation-clock.js';
@@ -67,4 +68,36 @@ it('releases setup when initial delivery throws or destroys the owner', () => {
   resize();
   clock.advance();
   expect(() => observeSize(owner, listener)).toThrow(/live/);
+});
+
+it('releases both owners and preserves the initial delivery error if disconnect also fails', () => {
+  const owner = createFrame();
+  const observed = createFrame();
+  const deliveryFailure = new Error('Initial size callback failed.');
+  const disconnectFailure = new Error('ResizeObserver disconnect failed.');
+
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+
+      disconnect(): void {
+        throw disconnectFailure;
+      }
+    },
+  );
+
+  expect(() =>
+    observeSize(
+      owner,
+      () => {
+        throw deliveryFailure;
+      },
+      observed,
+    ),
+  ).toThrow(expect.objectContaining({ errors: [deliveryFailure, disconnectFailure] }));
+  expect(inspectInstance(owner).cleanupRegistrations).toBe(0);
+  expect(inspectInstance(observed).cleanupRegistrations).toBe(0);
+  owner.destroy();
+  observed.destroy();
 });
