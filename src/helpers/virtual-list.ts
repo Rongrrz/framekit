@@ -182,22 +182,34 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       return;
     }
 
+    const entries = model.entries;
     const top = offsetAt(index);
-    const height = heightAt(index);
-    const bottom = top + height;
+    const bottom = top + heightAt(index);
     const viewportTop = element.scrollTop;
     const viewportHeight = element.clientHeight;
+    let targetTop = Math.min(top, viewportTop);
 
-    if (top < viewportTop) {
-      viewport.CanvasPosition = vector2(0, top);
-    } else if (bottom > viewportTop + viewportHeight) {
-      viewport.CanvasPosition = vector2(0, height > viewportHeight ? top : bottom - viewportHeight);
+    if (bottom > viewportTop + viewportHeight) {
+      targetTop = Math.min(top, bottom - viewportHeight);
+    }
+
+    if (targetTop !== viewportTop) {
+      viewport.CanvasPosition = vector2(0, targetTop);
     }
 
     render();
 
-    if (measured && !disposed) {
-      pendingScroll = { key, top: element.scrollTop };
+    const actualTop = element.scrollTop;
+
+    // A canvas or row observer can scroll again or replace the data before this write returns.
+    if (
+      measured &&
+      !disposed &&
+      !pendingScroll &&
+      model.entries === entries &&
+      Math.abs(actualTop - targetTop) <= 1
+    ) {
+      pendingScroll = { key, top: actualTop };
     }
   };
 

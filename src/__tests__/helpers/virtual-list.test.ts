@@ -4,6 +4,7 @@ import {
   createScrollingFrame,
   createTextLabel,
   udim2FromOffset,
+  vector2,
 } from 'framekit';
 import { expect, it, vi } from 'vitest';
 
@@ -421,5 +422,64 @@ it('keeps an estimated keyboard jump visible when its first measurements also re
   expect(top).toBeGreaterThanOrEqual(viewport.unsafeElement.scrollTop);
   expect(top + 96).toBeLessThanOrEqual(viewport.unsafeElement.scrollTop + 180);
   list.dispose();
+  viewport.destroy();
+});
+
+it.each(['remove the destination', 'select a different row'])(
+  'honors canvas observers that %s during a keyboard jump',
+  (action) => {
+    const viewport = createScrollingFrame();
+    Object.defineProperty(viewport.unsafeElement, 'clientHeight', { value: 160 });
+    const source = createObservableValue(Array.from({ length: 12 }, (_, id) => id));
+    const selection = createObservableValue<string | number | undefined>(0);
+    bindVirtualList(viewport, source, {
+      itemHeight: 32,
+      key: (id) => id,
+      selection,
+      create: () => createTextLabel(),
+    });
+    const stop = viewport.onPropertyChanged('CanvasPosition', () => {
+      stop();
+
+      if (action === 'remove the destination') {
+        source.update((rows) => rows.slice(0, -1));
+      } else {
+        selection.set(1);
+      }
+    });
+
+    viewport.unsafeElement.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'End', cancelable: true }),
+    );
+
+    expect(selection.get()).toBe(action === 'remove the destination' ? 0 : 1);
+    viewport.destroy();
+  },
+);
+
+it('keeps a synchronous canvas override after a measured keyboard jump', () => {
+  const resize = installResizeObserver();
+  const viewport = createScrollingFrame();
+  Object.defineProperty(viewport.unsafeElement, 'clientHeight', { value: 160 });
+  const source = createObservableValue(Array.from({ length: 12 }, (_, id) => id));
+  bindVirtualList(viewport, source, {
+    itemHeight: { estimate: 32 },
+    key: (id) => id,
+    selection: createObservableValue<string | number | undefined>(0),
+    create: () => createTextLabel(),
+  });
+  const stop = viewport.onPropertyChanged('CanvasPosition', () => {
+    stop();
+    viewport.CanvasPosition = vector2(0, 0);
+  });
+
+  viewport.unsafeElement.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'End', cancelable: true }),
+  );
+  expect(viewport.CanvasPosition.Y).toBe(0);
+  resize();
+  clock.advance();
+
+  expect(viewport.CanvasPosition.Y).toBe(0);
   viewport.destroy();
 });

@@ -59,7 +59,11 @@ export const bindVirtualListKeyboard = <Item>(
 
       const key = model.entries[index]!.key;
       scrollToKey(key);
-      selectionValue.set(key);
+
+      // Canvas observers can replace the collection or change selection during the jump.
+      if (model.indexOf(key) !== undefined && Object.is(selectionValue.get(), selection)) {
+        selectionValue.set(key);
+      }
     },
     { capture: true },
   );
