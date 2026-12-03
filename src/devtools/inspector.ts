@@ -1,5 +1,5 @@
 import { createScreenGui, type ScreenGui } from '#elements/screen-gui.js';
-import { isTextEntry } from '#helpers/composite-keyboard.js';
+import { getEventOrigin, isTextEntry } from '#helpers/composite-keyboard.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 import { udim2, udim2FromOffset } from '#values/udim.js';
 
@@ -264,7 +264,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       }
     } else if (
       event.key === '/' &&
-      !isTextEntry(event.target) &&
+      !isTextEntry(getEventOrigin(event)) &&
       panel.unsafeElement.contains(event.target as Node)
     ) {
       event.preventDefault();

@@ -94,3 +94,46 @@ test('separates focused control keys from application input and preserves text e
   await page.keyboard.press('k');
   await expect(app).toHaveCount(0);
 });
+
+for (const mode of ['open', 'closed'] as const) {
+  test(`marks keyboard input from an editor as processed when its shadow root is ${mode}`, async ({
+    page,
+  }) => {
+    await openFrameKit(page);
+    await page.evaluate((mode) => {
+      const { createScreenGui, createTextInput, createUserInputService } = window.framekit;
+      const app = createScreenGui();
+      const field = createTextInput({ AccessibleLabel: 'Shadow editor' });
+      field.Parent = app;
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({ mode });
+      const mount = document.createElement('div');
+      document.querySelector('#root')!.append(host);
+      shadow.append(mount);
+      app.mount(mount);
+
+      const input = createUserInputService(app);
+      input.inputBegan.subscribe((event, processed) => {
+        if (event.code === 'KeyK') {
+          host.dataset.keydown = String(processed);
+        }
+      });
+      input.inputEnded.subscribe((event, processed) => {
+        if (event.code === 'KeyK') {
+          host.dataset.keyup = String(processed);
+        }
+      });
+      field.on('input', () => {
+        host.dataset.text = field.unsafeElement.value;
+      });
+      field.focus();
+    }, mode);
+
+    await page.keyboard.press('k');
+
+    const host = page.locator('#root > div');
+    await expect(host).toHaveAttribute('data-text', 'k');
+    await expect(host).toHaveAttribute('data-keydown', 'true');
+    await expect(host).toHaveAttribute('data-keyup', 'true');
+  });
+}

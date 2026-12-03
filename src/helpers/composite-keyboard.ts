@@ -1,3 +1,7 @@
+/** Reads the first event-path target available to the current listener. */
+export const getEventOrigin = (event: Event): EventTarget | null =>
+  event.composedPath()[0] ?? event.target;
+
 /** Native text editing keeps its keyboard behavior inside composite controls. */
 export const isTextEntry = (target: EventTarget | null): boolean => {
   const element = target as HTMLElement | null;
@@ -15,7 +19,7 @@ export const canHandleCompositeKey = (event: KeyboardEvent): boolean =>
   !event.altKey &&
   !event.ctrlKey &&
   !event.metaKey &&
-  !isTextEntry(event.target);
+  !isTextEntry(getEventOrigin(event));
 
 /** Buffered typeahead with repeated-letter cycling and no timer resources. */
 export const createTypeahead = <Item>(

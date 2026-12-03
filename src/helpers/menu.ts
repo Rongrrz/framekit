@@ -8,7 +8,12 @@ import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { udim2FromOffset } from '#values/udim.js';
 import type { Vector2 } from '#values/vector2.js';
 
-import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
+import {
+  canHandleCompositeKey,
+  createTypeahead,
+  getEventOrigin,
+  isTextEntry,
+} from './composite-keyboard.js';
 
 /** A single-level command menu using the browser's nonmodal popover top layer. */
 export type MenuController = Readonly<{
@@ -194,9 +199,11 @@ export const bindMenu = (
 
   const stops = [
     trigger.on('click', (event) => {
+      const origin = getEventOrigin(event);
+
       if (
         event.defaultPrevented ||
-        (event.target !== triggerElement && isTextEntry(event.target)) ||
+        (origin !== triggerElement && isTextEntry(origin)) ||
         event.composedPath().includes(element)
       ) {
         return;
@@ -211,7 +218,7 @@ export const bindMenu = (
     trigger.on('keydown', (event) => {
       if (
         event.defaultPrevented ||
-        (event.target !== triggerElement && !canHandleCompositeKey(event)) ||
+        (getEventOrigin(event) !== triggerElement && !canHandleCompositeKey(event)) ||
         event.composedPath().includes(element)
       ) {
         return;

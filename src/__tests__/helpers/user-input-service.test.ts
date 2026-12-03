@@ -85,6 +85,32 @@ describe('owned keyboard input service', () => {
     owner.destroy();
   });
 
+  it('removes listeners already registered when a later registration fails', () => {
+    const owner = createFrame();
+    const failure = new Error('Key release registration failed');
+    const addEventListener = document.addEventListener.bind(document);
+    const registration = vi
+      .spyOn(document, 'addEventListener')
+      .mockImplementation((type, listener, options) => {
+        if (type === 'keyup') {
+          throw failure;
+        }
+
+        addEventListener(type, listener, options);
+      });
+
+    expect(() => createUserInputService(owner)).toThrow(failure);
+    registration.mockRestore();
+
+    const event = new KeyboardEvent('keydown', { code: 'KeyW' });
+    const isComposing = vi.fn(() => false);
+    Object.defineProperty(event, 'isComposing', { get: isComposing });
+    document.dispatchEvent(event);
+    owner.destroy();
+
+    expect(isComposing).not.toHaveBeenCalled();
+  });
+
   it.each(['dispose', 'destroy'] as const)(
     'releases signals, keys, and browser listeners on %s',
     (action) => {

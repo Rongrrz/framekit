@@ -1,7 +1,9 @@
+import { createRealmAbortController, getTreeActiveElement } from '#internal/dom/environment.js';
+import { withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { createSignalEmitter, readonlySignal, type Signal } from '#state/signal.js';
 
-import { isTextEntry } from './composite-keyboard.js';
+import { getEventOrigin, isTextEntry } from './composite-keyboard.js';
 
 /** Document-wide keyboard input, owned by an application or feature root. */
 export type UserInputService = Readonly<{
@@ -25,8 +27,10 @@ export const createUserInputService = (owner: GuiElement): UserInputService => {
     throw new Error('Cannot create an input service for a destroyed owner.');
   }
 
-  const document = owner.unsafeElement.ownerDocument;
+  const element = owner.unsafeElement;
+  const document = element.ownerDocument;
   const window = document.defaultView;
+  const listeners = createRealmAbortController(element);
   const began = createSignalEmitter<[KeyboardEvent, boolean]>();
   const ended = createSignalEmitter<[KeyboardEvent, boolean]>();
   const pressed = new Set<string>();
@@ -36,6 +40,19 @@ export const createUserInputService = (owner: GuiElement): UserInputService => {
     if (document.visibilityState === 'hidden') {
       reset();
     }
+  };
+
+  const isProcessed = (event: KeyboardEvent): boolean => {
+    const origin = getEventOrigin(event);
+
+    if (event.defaultPrevented || isTextEntry(origin)) {
+      return true;
+    }
+
+    // The document cannot see the original target of an event inside a closed shadow root.
+    const root = element.getRootNode();
+
+    return 'host' in root && root.host === origin && isTextEntry(getTreeActiveElement(element));
   };
 
   const keydown = (event: KeyboardEvent): void => {
@@ -48,7 +65,7 @@ export const createUserInputService = (owner: GuiElement): UserInputService => {
     }
 
     if (!event.repeat) {
-      began.emit(event, event.defaultPrevented || isTextEntry(event.target));
+      began.emit(event, isProcessed(event));
     }
   };
 
@@ -56,7 +73,7 @@ export const createUserInputService = (owner: GuiElement): UserInputService => {
     pressed.delete(event.code);
 
     if (!event.isComposing) {
-      ended.emit(event, event.defaultPrevented || isTextEntry(event.target));
+      ended.emit(event, isProcessed(event));
     }
   };
 
@@ -69,25 +86,30 @@ export const createUserInputService = (owner: GuiElement): UserInputService => {
 
     disposed = true;
     unregisterDestroy();
-    document.removeEventListener('keydown', keydown);
-    document.removeEventListener('keyup', keyup);
-    document.removeEventListener('visibilitychange', visibility);
-    window?.removeEventListener('blur', reset);
+    listeners.abort();
     reset();
     began.clear();
     ended.clear();
   };
 
   const unregisterDestroy = owner.onDestroy(dispose);
-  document.addEventListener('keydown', keydown);
-  document.addEventListener('keyup', keyup);
-  document.addEventListener('visibilitychange', visibility);
-  window?.addEventListener('blur', reset);
 
-  return Object.freeze({
-    inputBegan: readonlySignal(began),
-    inputEnded: readonlySignal(ended),
-    isKeyDown: (code: string): boolean => pressed.has(code),
+  return withCleanupOnError(
+    () => {
+      const options = { signal: listeners.signal };
+      document.addEventListener('keydown', keydown, options);
+      document.addEventListener('keyup', keyup, options);
+      document.addEventListener('visibilitychange', visibility, options);
+      window?.addEventListener('blur', reset, options);
+
+      return Object.freeze({
+        inputBegan: readonlySignal(began),
+        inputEnded: readonlySignal(ended),
+        isKeyDown: (code: string): boolean => pressed.has(code),
+        dispose,
+      });
+    },
     dispose,
-  });
+    'Input service setup and cleanup failed.',
+  );
 };

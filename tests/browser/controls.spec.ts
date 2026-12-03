@@ -442,7 +442,7 @@ test('a cancelled native menu opening preserves its position, semantics, and out
   expect(state.retry).toEqual({ open: true, expanded: 'true', commandFocused: true });
 });
 
-test('menu navigation respects nested text editing and focus moved by a command', async ({
+test('menu navigation respects shadow-root text editing and focus moved by a command', async ({
   page,
 }) => {
   const state = await page.evaluate(() => {
@@ -454,6 +454,8 @@ test('menu navigation respects nested text editing and focus moved by a command'
     const outside = createTextInput();
     const menu = createFrame();
     menu.Parent = trigger;
+    const shadow = trigger.unsafeElement.attachShadow({ mode: 'open' });
+    shadow.append(editor.unsafeElement, document.createElement('slot'));
     const command = createTextButton();
     command.Parent = menu;
     document.body.append(trigger.unsafeElement, outside.unsafeElement);
@@ -465,12 +467,13 @@ test('menu navigation respects nested text editing and focus moved by a command'
       key: 'ArrowDown',
       bubbles: true,
       cancelable: true,
+      composed: true,
     });
     editor.unsafeElement.dispatchEvent(keydown);
     const edit = {
       keyHandled: keydown.defaultPrevented,
       menuOpened: menu.unsafeElement.matches(':popover-open'),
-      editorFocused: document.activeElement === editor.unsafeElement,
+      editorFocused: shadow.activeElement === editor.unsafeElement,
     };
 
     editor.unsafeElement.click();

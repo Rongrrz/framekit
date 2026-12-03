@@ -1,4 +1,4 @@
-import { isTextEntry } from '#helpers/composite-keyboard.js';
+import { getEventOrigin, isTextEntry } from '#helpers/composite-keyboard.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 
 import { createRuntimeInspector, type RuntimeInspector } from './inspector.js';
@@ -109,7 +109,7 @@ export const bindRuntimeInspector = (
       event.defaultPrevented ||
       event.repeat ||
       event.isComposing ||
-      (isTextEntry(event.target) &&
+      (isTextEntry(getEventOrigin(event)) &&
         !/^F([1-9]|1[0-9]|2[0-4])$/.test(event.key) &&
         !event.ctrlKey &&
         !event.metaKey &&
