@@ -12,6 +12,20 @@ export const watchOwnedValue = <T>(
   owner: Instance,
   value: ReadonlyObservableValue<T>,
   listener: (value: T) => void,
+): Unsubscribe => subscribeWhileOwned(owner, value, listener, 'emitted');
+
+/** Keeps a rendered binding in sync when a nested change supersedes the emitted value. */
+export const watchCurrentValue = <T>(
+  owner: Instance,
+  value: ReadonlyObservableValue<T>,
+  listener: (value: T) => void,
+): Unsubscribe => subscribeWhileOwned(owner, value, listener, 'current');
+
+const subscribeWhileOwned = <T>(
+  owner: Instance,
+  value: ReadonlyObservableValue<T>,
+  listener: (value: T) => void,
+  delivery: 'emitted' | 'current',
 ): Unsubscribe => {
   if (owner.isDestroyed()) {
     throw new Error('Observable value subscription owner has been destroyed.');
@@ -20,10 +34,18 @@ export const watchOwnedValue = <T>(
   let disposed = false;
   let unsubscribe: Unsubscribe | undefined;
 
+  const isActive = (): boolean => !disposed && !owner.isDestroyed();
+
   const deliver = (next: T): void => {
     // The source may already have queued this callback in its current emission.
-    if (!disposed && !owner.isDestroyed()) {
+    if (isActive()) {
       listener(next);
+    }
+  };
+
+  const deliverCurrent = (): void => {
+    if (isActive()) {
+      deliver(value.get());
     }
   };
 
@@ -44,14 +66,14 @@ export const watchOwnedValue = <T>(
 
   return withCleanupOnError(
     () => {
-      const stop = value.onChange(deliver);
+      const stop = value.onChange(delivery === 'current' ? deliverCurrent : deliver);
 
       if (disposed) {
         // A custom source can destroy the owner before returning its unsubscribe function.
         stop();
       } else {
         unsubscribe = stop;
-        deliver(value.get());
+        deliverCurrent();
       }
 
       return dispose;

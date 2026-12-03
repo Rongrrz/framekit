@@ -167,3 +167,18 @@ it('keeps geometry and semantics current when a property observer changes the va
   expect(thumb.Position).toEqual(udim2(0.75, 0, 0.5, 0));
   expect(thumb.unsafeElement.getAttribute('aria-valuenow')).toBe('75');
 });
+
+it('keeps the corrected value when an earlier source listener changes it', () => {
+  const { track, thumb, value } = createSlider();
+  value.onChange((next) => {
+    if (next === 50) {
+      value.set(75);
+    }
+  });
+  bindSlider(track, thumb, { value });
+
+  value.set(50);
+
+  expect(thumb.Position).toEqual(udim2(0.75, 0, 0.5, 0));
+  expect(thumb.unsafeElement.getAttribute('aria-valuenow')).toBe('75');
+});

@@ -14,7 +14,7 @@ import type { ObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 import { vector2 } from '#values/vector2.js';
 
-import { watchOwnedValue } from './owned-value.js';
+import { watchCurrentValue } from './owned-value.js';
 
 /** Range and state for a single-thumb slider composed from existing GUI objects. */
 export type SliderOptions = Readonly<{
@@ -264,7 +264,7 @@ export const bindSlider = (
         return dispose;
       }
 
-      const unwatch = watchOwnedValue(thumb, options.value, (value) => {
+      const unwatch = watchCurrentValue(thumb, options.value, (value) => {
         validateValue(value);
         const ratio = (value - min) / (max - min);
         element.setAttribute('aria-valuenow', String(value));

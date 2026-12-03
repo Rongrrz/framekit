@@ -4,7 +4,8 @@ import type { Instance } from '#internal/runtime/node/instance.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
 
-import { watchOwnedValue } from './owned-value.js';
+import { serializeCollectionUpdates } from './collection-updates.js';
+import { watchCurrentValue } from './owned-value.js';
 
 /** Factories produce unattached views; the binding owns their placement and destruction. */
 export type KeyedChildrenOptions<Item, Node extends GuiElement> = Readonly<{
@@ -26,8 +27,6 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
 ): Unsubscribe => {
   let views = new Map<string | number, Node>();
   let disposed = false;
-  let updating = false;
-  let updateQueued = false;
   let stopWatching: Unsubscribe = () => undefined;
 
   const dispose = (): void => {
@@ -36,7 +35,6 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
     }
 
     disposed = true;
-    updateQueued = false;
 
     const owned = [...views.values()];
     views.clear();
@@ -49,6 +47,10 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
   const unregisterDestroy = parent.onDestroy(dispose);
 
   const reconcile = (items: readonly Item[]): void => {
+    if (disposed) {
+      return;
+    }
+
     const keys = items.map(options.key);
 
     if (new Set(keys).size !== keys.length) {
@@ -112,45 +114,11 @@ export const bindKeyedChildren = <Item, Node extends GuiElement>(
     }
   };
 
-  const update = (): void => {
-    if (disposed) {
-      return;
-    }
-
-    updateQueued = true;
-
-    if (updating) {
-      return;
-    }
-
-    updating = true;
-    const errors: unknown[] = [];
-
-    try {
-      while (updateQueued && !disposed) {
-        updateQueued = false;
-
-        try {
-          // A synchronous observer may already have replaced the value from this emission.
-          const items = source.get();
-
-          if (!disposed) {
-            reconcile(items);
-          }
-        } catch (error) {
-          errors.push(error);
-        }
-      }
-    } finally {
-      updating = false;
-    }
-
-    throwCollectedErrors(errors, 'Multiple keyed children updates failed.');
-  };
+  const update = serializeCollectionUpdates(reconcile, 'Multiple keyed children updates failed.');
 
   return withCleanupOnError(
     () => {
-      stopWatching = watchOwnedValue(parent, source, update);
+      stopWatching = watchCurrentValue(parent, source, update);
 
       if (disposed) {
         stopWatching();

@@ -150,6 +150,83 @@ it('preserves surviving scroll and selection neighbors when several earlier item
   viewport.destroy();
 });
 
+it('keeps mounted rows and selection on the latest source after a nested change', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue<readonly number[]>([1]);
+  const selection = createObservableValue<string | number | undefined>(1);
+  source.onChange(([first]) => {
+    if (first === 2) {
+      source.set([3]);
+    }
+  });
+  bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => id,
+    selection,
+    create: (id) => createTextLabel({ Text: String(id) }),
+  });
+
+  source.set([2]);
+
+  expect(viewport.unsafeElement.querySelector('[role="option"]')?.textContent).toBe('3');
+  expect(selection.get()).toBe(3);
+  viewport.destroy();
+});
+
+it('preserves valid selection when a canvas observer replaces the rows during reconciliation', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue<readonly number[]>([1, 2]);
+  const selection = createObservableValue<string | number | undefined>(1);
+  bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => id,
+    selection,
+    create: (id) => createTextLabel({ Text: String(id) }),
+  });
+  viewport.onPropertyChanged('CanvasSize', () => {
+    if (source.get()[0] === 2) {
+      source.set([3, 4]);
+      selection.set(4);
+    }
+  });
+
+  source.set([2]);
+
+  const selected = viewport.unsafeElement.querySelector('[aria-selected="true"]');
+  expect(selected?.textContent).toBe('4');
+  expect(selection.get()).toBe(4);
+  expect(viewport.CanvasSize.Y.Offset).toBe(64);
+  viewport.destroy();
+});
+
+it('applies the latest items when a key callback queues a new collection', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue<readonly number[]>([1]);
+  bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => {
+      if (id === 2) {
+        source.set([3, 4]);
+      }
+
+      return id;
+    },
+    selection: createObservableValue<string | number | undefined>(undefined),
+    create: (id) => createTextLabel({ Text: String(id) }),
+  });
+
+  source.set([2]);
+
+  expect(
+    Array.from(
+      viewport.unsafeElement.querySelectorAll('[role="option"]'),
+      (row) => row.textContent,
+    ),
+  ).toEqual(['3', '4']);
+  expect(viewport.CanvasSize.Y.Offset).toBe(64);
+  viewport.destroy();
+});
+
 it('rejects caller-owned rows without mutating or destroying them', () => {
   const viewport = createScrollingFrame();
   const parent = createScrollingFrame();

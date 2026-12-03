@@ -138,3 +138,27 @@ it('keeps one tab stop through refresh and reorder, restoring removed rows befor
   expect(rows.map(({ node }) => node.unsafeElement.tabIndex)).toEqual([7, 8, 9]);
   root.destroy();
 });
+
+it('keeps current tree rows when a source change is superseded during delivery', () => {
+  const root = createFrame();
+  const first = createTextButton();
+  const last = createTextButton();
+  first.Parent = root;
+  last.Parent = root;
+  const original = [{ node: first, level: 1, label: 'First' }];
+  const updated = [{ node: last, level: 1, label: 'Last' }];
+  const source = createObservableValue<readonly TreeViewItem[]>(original);
+  source.onChange((rows) => {
+    if (rows.length === 0) {
+      source.set(updated);
+    }
+  });
+  bindTreeView(root, source, { onSelect: vi.fn(), onToggle: vi.fn() });
+
+  source.set([]);
+
+  expect(first.unsafeElement.getAttribute('role')).toBeNull();
+  expect(last.unsafeElement.getAttribute('role')).toBe('treeitem');
+  expect(last.unsafeElement.tabIndex).toBe(0);
+  root.destroy();
+});

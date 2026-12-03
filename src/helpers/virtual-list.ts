@@ -9,8 +9,9 @@ import type { ObservableValue, ReadonlyObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 import { vector2 } from '#values/vector2.js';
 
+import { serializeCollectionUpdates } from './collection-updates.js';
 import type { KeyedChildrenOptions } from './keyed-children.js';
-import { watchOwnedValue } from './owned-value.js';
+import { watchCurrentValue } from './owned-value.js';
 import { bindVirtualListKeyboard } from './virtual-list-keyboard.js';
 import {
   observeVirtualRows,
@@ -83,10 +84,17 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
   let pendingScroll: Readonly<{ key: string | number; top: number }> | undefined;
   let scrollCorrection: Readonly<{ actual: number; desired: number }> | undefined;
 
-  const setCanvasSize = (): void => {
+  const setCanvasSize = (): boolean => {
     const size = udim2(1, 0, 0, offsetAt(model.entries.length));
     content.Size = size;
+
+    if (disposed) {
+      return false;
+    }
+
     viewport.CanvasSize = size;
+
+    return !disposed;
   };
 
   const readAnchor = (): Readonly<{ index: number; offset: number }> => {
@@ -125,9 +133,12 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       changed = model.measure(key, height) || changed;
     }
 
-    if (changed) {
-      setCanvasSize();
+    if (changed && setCanvasSize()) {
       restoreAnchor(previous.index, previous.offset);
+    }
+
+    if (disposed) {
+      return;
     }
 
     if (request) {
@@ -185,7 +196,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 
     render();
 
-    if (measured) {
+    if (measured && !disposed) {
       pendingScroll = { key, top: element.scrollTop };
     }
   };
@@ -216,7 +227,11 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     return undefined;
   };
 
-  const updateSource = (items: readonly Item[]): void => {
+  const reconcile = (items: readonly Item[]): void => {
+    if (disposed) {
+      return;
+    }
+
     const previous = model.entries;
     const { index: oldIndex, offset } = readAnchor();
     const selection = options.selection.get();
@@ -225,12 +240,19 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       selection === undefined ? oldIndex : (model.indexOf(selection) ?? oldIndex);
 
     model.replace(items);
+
+    if (disposed) {
+      return;
+    }
+
     pendingScroll = undefined;
 
     const anchor = findSurvivingKey(previous, oldIndex);
     const nextSelection =
       selection === undefined ? undefined : findSurvivingKey(previous, selectedIndex);
-    setCanvasSize();
+    if (!setCanvasSize()) {
+      return;
+    }
 
     const anchorIndex =
       anchor === undefined
@@ -239,7 +261,12 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 
     restoreAnchor(anchorIndex, offset);
 
-    if (selection !== undefined && model.indexOf(selection) === undefined) {
+    if (
+      !disposed &&
+      selection !== undefined &&
+      Object.is(options.selection.get(), selection) &&
+      model.indexOf(selection) === undefined
+    ) {
       const fallback = model.entries[Math.min(selectedIndex, model.entries.length - 1)];
       options.selection.set(nextSelection ?? fallback?.key);
     }
@@ -247,6 +274,10 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     render();
   };
 
+  const updateSource = serializeCollectionUpdates(
+    reconcile,
+    'Multiple virtual list updates failed.',
+  );
   const stops: (() => void)[] = [];
 
   const dispose = (): void => {
@@ -294,9 +325,9 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       measured ? applyMeasurements : () => render(),
     );
     renderRows = bindVirtualRows(viewport, content, model, options, observation);
-    stops.push(watchOwnedValue(viewport, source, updateSource));
+    stops.push(watchCurrentValue(viewport, source, updateSource));
     stops.push(
-      watchOwnedValue(viewport, options.selection, (selected) => {
+      watchCurrentValue(viewport, options.selection, (selected) => {
         if (pendingScroll && pendingScroll.key !== selected) {
           pendingScroll = undefined;
         }

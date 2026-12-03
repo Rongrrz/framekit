@@ -61,3 +61,18 @@ it('restores semantics and removes click handling if the source cannot be subscr
   expect(button.unsafeElement.getAttribute('role')).toBe('switch');
   expect(button.unsafeElement.hasAttribute('aria-disabled')).toBe(false);
 });
+
+it('reflects the current value if an earlier listener reverses the toggle', () => {
+  const button = own(createTextButton());
+  const checked = createObservableValue(false);
+  checked.onChange((next) => {
+    if (next) {
+      checked.set(false);
+    }
+  });
+  bindCheckbox(button, checked);
+
+  button.unsafeElement.click();
+
+  expect(button.unsafeElement.getAttribute('aria-checked')).toBe('false');
+});

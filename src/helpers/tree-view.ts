@@ -4,7 +4,7 @@ import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
 
 import { canHandleCompositeKey, createTypeahead, isTextEntry } from './composite-keyboard.js';
-import { watchOwnedValue } from './owned-value.js';
+import { watchCurrentValue } from './owned-value.js';
 
 /** One visible row in a depth-first tree. Collapsed descendants are omitted by the caller. */
 export type TreeViewItem = Readonly<{
@@ -68,7 +68,7 @@ export const bindTreeView = (
     }
   };
 
-  const stopWatching = watchOwnedValue(root, source, (next) => {
+  const stopWatching = watchCurrentValue(root, source, (next) => {
     const nodes = new Set(next.map((item) => item.node));
 
     if (

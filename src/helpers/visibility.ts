@@ -6,7 +6,7 @@ import { assertBoolean, assertNonNegativeFinite } from '#internal/validation.js'
 import type { Unsubscribe } from '#state/signal.js';
 import type { ReadonlyObservableValue } from '#state/value.js';
 
-import { watchOwnedValue } from './owned-value.js';
+import { watchCurrentValue } from './owned-value.js';
 
 /** Timing for a visibility fade. Reduced motion preferences make changes immediate. */
 export type VisibilityOptions = Readonly<{
@@ -145,10 +145,7 @@ export function bindVisibility(
         stops.push(() => reducedMotion.removeEventListener('change', updateMotion));
       }
 
-      const unwatch = watchOwnedValue(group, visible, () => {
-        // An earlier listener can publish a newer value before this emission reaches us.
-        const next = visible.get();
-
+      const unwatch = watchCurrentValue(group, visible, (next) => {
         if (bindings.get(group) === dispose && (showing === undefined || next !== showing)) {
           update(next, showing !== undefined);
         }

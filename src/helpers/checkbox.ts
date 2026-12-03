@@ -5,7 +5,7 @@ import { assertBoolean } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
 
-import { watchOwnedValue } from './owned-value.js';
+import { watchCurrentValue } from './owned-value.js';
 
 /**
  * Adds checkbox semantics to an existing text or image button. Native button activation toggles
@@ -55,7 +55,7 @@ export const bindCheckbox = (
 
       updateDisabled();
       stops.push(
-        watchOwnedValue(button, checked, (value) => {
+        watchCurrentValue(button, checked, (value) => {
           assertBoolean(value, 'Checked value');
           element.setAttribute('aria-checked', String(value));
         }),
