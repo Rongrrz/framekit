@@ -364,48 +364,64 @@ test('captures dragging pointers outside the element bounds', async ({ page }) =
   await page.mouse.up();
 });
 
-for (const nativeMove of [true, false]) {
-  test(`preserves focus and text selection through reorder and reparent (native move: ${nativeMove})`, async ({
+for (const { nativeMove, shadow } of [
+  { nativeMove: true, shadow: false },
+  { nativeMove: false, shadow: false },
+  { nativeMove: false, shadow: true },
+]) {
+  test(`preserves focus and text selection through reorder and reparent in the ${shadow ? 'shadow root' : 'document'} (native move: ${nativeMove})`, async ({
     page,
   }) => {
-    const result = await page.evaluate((useNative) => {
-      const { createScreenGui, createFrame, createTextInput } = window.framekit;
-      const gui = createScreenGui();
-      const left = createFrame();
-      const right = createFrame();
-      left.Parent = gui;
-      right.Parent = gui;
+    const result = await page.evaluate(
+      ({ nativeMove, shadow }) => {
+        const { createScreenGui, createFrame, createTextInput } = window.framekit;
+        const gui = createScreenGui();
+        const left = createFrame();
+        const right = createFrame();
+        left.Parent = gui;
+        right.Parent = gui;
 
-      if (!useNative) {
-        Object.defineProperty(left.unsafeElement, 'moveBefore', { value: undefined });
-        Object.defineProperty(right.unsafeElement, 'moveBefore', { value: undefined });
-      }
+        if (!nativeMove) {
+          Object.defineProperty(left.unsafeElement, 'moveBefore', { value: undefined });
+          Object.defineProperty(right.unsafeElement, 'moveBefore', { value: undefined });
+        }
 
-      const first = createFrame();
-      const second = createFrame();
-      first.Parent = left;
-      second.Parent = left;
+        const first = createFrame();
+        const second = createFrame();
+        first.Parent = left;
+        second.Parent = left;
 
-      const input = createTextInput({ Text: 'persistent selection' });
-      input.Parent = second;
-      gui.mount('#root');
-      input.focus();
-      input.unsafeElement.setSelectionRange(2, 8, 'backward');
-      left.reorderChildren([second, first]);
-      second.Parent = right;
+        const input = createTextInput({ Text: 'persistent selection' });
+        input.Parent = second;
+        let focusRoot: Document | ShadowRoot = document;
+        let mount = document.querySelector<HTMLElement>('#root')!;
 
-      const result = {
-        focused: document.activeElement === input.unsafeElement,
-        start: input.unsafeElement.selectionStart,
-        end: input.unsafeElement.selectionEnd,
-        direction: input.unsafeElement.selectionDirection,
-        sameElement: right.unsafeElement.firstElementChild === second.unsafeElement,
-      };
+        if (shadow) {
+          focusRoot = mount.attachShadow({ mode: 'open' });
+          mount = document.createElement('div');
+          focusRoot.append(mount);
+        }
 
-      gui.destroy();
+        gui.mount(mount);
+        input.focus();
+        input.unsafeElement.setSelectionRange(2, 8, 'backward');
+        left.reorderChildren([second, first]);
+        second.Parent = right;
 
-      return result;
-    }, nativeMove);
+        const result = {
+          focused: focusRoot.activeElement === input.unsafeElement,
+          start: input.unsafeElement.selectionStart,
+          end: input.unsafeElement.selectionEnd,
+          direction: input.unsafeElement.selectionDirection,
+          sameElement: right.unsafeElement.firstElementChild === second.unsafeElement,
+        };
+
+        gui.destroy();
+
+        return result;
+      },
+      { nativeMove, shadow },
+    );
 
     expect(result).toEqual({
       focused: true,
@@ -416,6 +432,31 @@ for (const nativeMove of [true, false]) {
     });
   });
 }
+
+test('reparents children between independent detached trees', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { createFrame } = window.framekit;
+    const previousParent = createFrame();
+    const nextParent = createFrame();
+    const child = createFrame();
+    child.Parent = previousParent;
+
+    child.Parent = nextParent;
+
+    const result = {
+      parentChanged: child.Parent === nextParent,
+      domMoved: child.unsafeElement.parentElement === nextParent.unsafeElement,
+      previousParentEmpty: previousParent.getChildren().length === 0,
+    };
+
+    previousParent.destroy();
+    nextParent.destroy();
+
+    return result;
+  });
+
+  expect(result).toEqual({ parentChanged: true, domMoved: true, previousParentEmpty: true });
+});
 
 test('layout sorting aligns visual order with native tab order', async ({ page }) => {
   await page.evaluate(() => {

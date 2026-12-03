@@ -1,3 +1,5 @@
+import { getTreeActiveElement } from './environment.js';
+
 /** Moves an existing element without losing focus or native text selection. */
 export const placeElement = (
   parent: HTMLElement,
@@ -12,14 +14,14 @@ export const placeElement = (
   if (
     typeof parent.moveBefore === 'function' &&
     element.parentNode &&
-    parent.isConnected === element.isConnected
+    parent.getRootNode({ composed: true }) === element.getRootNode({ composed: true })
   ) {
     parent.moveBefore(element, before);
 
     return;
   }
 
-  const active = element.ownerDocument.activeElement;
+  const active = getTreeActiveElement(element);
   const focused = active && element.contains(active) ? (active as HTMLElement) : undefined;
 
   const textControl =
@@ -38,7 +40,7 @@ export const placeElement = (
 
   parent.insertBefore(element, before);
 
-  if (focused?.isConnected && element.ownerDocument.activeElement !== focused) {
+  if (focused?.isConnected && getTreeActiveElement(focused) !== focused) {
     focused.focus({ preventScroll: true });
 
     if (selection) {
