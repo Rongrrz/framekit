@@ -21,7 +21,7 @@ export type FloatingPanelPortal = Readonly<{
   window: Window & typeof globalThis;
   layerElement: HTMLElement;
   isVisible(): boolean;
-  show(): void;
+  show(): boolean;
   hide(): void;
   setExpanded(expanded: boolean): void;
   syncAppearance(): void;
@@ -110,29 +110,64 @@ export const createFloatingPanelPortal = (
     }
   };
 
-  const show = (): void => {
-    if (layer.Enabled) {
-      return;
-    }
-
-    syncAppearance();
-    layer.Enabled = true;
-
-    if (supportsPopover) {
-      layerElement.showPopover();
-    }
-  };
+  const isVisible = (): boolean =>
+    !layer.isDestroyed() &&
+    layer.Enabled &&
+    (!supportsPopover || layerElement.matches(':popover-open'));
 
   const hide = (): void => {
-    if (layer.isDestroyed() || !layer.Enabled) {
+    if (layer.isDestroyed()) {
       return;
     }
 
-    if (supportsPopover) {
-      layerElement.hidePopover();
+    runCleanups(
+      [
+        () => {
+          if (supportsPopover && layerElement.matches(':popover-open')) {
+            layerElement.hidePopover();
+          }
+        },
+        () => {
+          if (!layer.isDestroyed() && layer.Enabled) {
+            layer.Enabled = false;
+          }
+        },
+      ],
+      'Multiple floating panel hide operations failed.',
+    );
+  };
+
+  const show = (): boolean => {
+    if (isVisible()) {
+      return true;
     }
 
-    layer.Enabled = false;
+    const shown = withCleanupOnError(
+      () => {
+        syncAppearance();
+
+        if (layer.isDestroyed()) {
+          return false;
+        }
+
+        layer.Enabled = true;
+
+        if (supportsPopover && !layer.isDestroyed() && layer.Enabled) {
+          layerElement.showPopover();
+        }
+
+        return isVisible();
+      },
+      hide,
+      'Floating panel opening and cleanup failed.',
+    );
+
+    if (!shown) {
+      // A native beforetoggle listener can cancel opening.
+      hide();
+    }
+
+    return shown;
   };
 
   const setExpanded = (expanded: boolean): void => {
@@ -234,7 +269,7 @@ export const createFloatingPanelPortal = (
         document,
         window,
         layerElement,
-        isVisible: () => !layer.isDestroyed() && layer.Enabled,
+        isVisible,
         show,
         hide,
         setExpanded,

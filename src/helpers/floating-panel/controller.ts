@@ -155,8 +155,12 @@ export const createFloatingPanelController = (
 
     if (!portal.isVisible()) {
       motion.prepare();
+
+      if (!portal.show()) {
+        return;
+      }
+
       openOrder = ++lastOpenOrder;
-      portal.show();
     }
 
     portal.setExpanded(true);
@@ -229,7 +233,14 @@ export const createFloatingPanelController = (
   const pin = (): void => {
     dismissed = false;
     pinned = true;
-    show();
+
+    try {
+      show();
+    } finally {
+      if (!portal.isVisible()) {
+        pinned = false;
+      }
+    }
   };
 
   const inside = (node: EventTarget | null): boolean =>

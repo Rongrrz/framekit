@@ -55,7 +55,10 @@ function connectDocumentKeyboard(document: Document): DocumentKeyboard {
       return;
     }
 
-    for (const entry of [...panels]) {
+    // A keyboard callback can add or dispose bindings during dispatch.
+    const recipients = [...panels];
+
+    for (const entry of recipients) {
       if (!entry.popover && panels.has(entry)) {
         // Tab originates on the previous control, before the tooltip trigger gains focus.
         entry.controller.keyboardInput();

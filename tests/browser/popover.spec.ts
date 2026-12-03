@@ -95,3 +95,39 @@ test('Escape dismisses the most recently opened popover first', async ({ page })
   await page.keyboard.press('Escape');
   await expect(earlier).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('a cancelled native popover opening leaves the trigger collapsed and can be retried', async ({
+  page,
+}) => {
+  await openFrameKit(page);
+  await page.evaluate(() => {
+    const { bindPopover, createFrame, createScreenGui, createTextButton } = window.framekit;
+    const gui = createScreenGui();
+    const trigger = createTextButton({ Text: 'Open actions' });
+    trigger.Parent = gui;
+    const panel = createFrame();
+    const command = createTextButton({ Text: 'Run command' });
+    command.Parent = panel;
+
+    bindPopover(trigger, panel, {
+      onShow: () => {
+        trigger.unsafeElement.dataset.shown = 'true';
+      },
+    });
+    gui.mount('#root');
+    const layer = panel.unsafeElement.closest('[popover]')!;
+    layer.addEventListener('beforetoggle', (event) => event.preventDefault(), { once: true });
+  });
+
+  const trigger = page.getByRole('button', { name: 'Open actions' });
+  const command = page.getByRole('button', { name: 'Run command' });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).not.toHaveAttribute('data-shown');
+  await expect(command).toBeHidden();
+
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(trigger).toHaveAttribute('data-shown', 'true');
+  await expect(command).toBeVisible();
+});
