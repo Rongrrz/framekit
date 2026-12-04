@@ -64,6 +64,79 @@ describe('tweens', () => {
     expect(frame.Rotation).toBe(45);
   });
 
+  it('starts from the value written during the previous tween’s cancellation', () => {
+    const frame = trackNode(createFrame({ Rotation: 0 }));
+    const previous = createTween(frame, { Duration: 1 }, { Rotation: 45 });
+    const incoming = createTween(frame, { Duration: 1, EasingStyle: 'Linear' }, { Rotation: 180 });
+    previous.completed.subscribe(() => {
+      frame.Rotation = 90;
+    });
+    previous.play();
+
+    incoming.play();
+    advance(500);
+
+    expect(frame.Rotation).toBe(135);
+  });
+
+  it('starts once when its play method is called again during a handoff', () => {
+    const frame = trackNode(createFrame({ Rotation: 0 }));
+    const previous = createTween(frame, { Duration: 1 }, { Rotation: 45 });
+    const incoming = createTween(frame, { Duration: 0 }, { Rotation: 180 });
+    const completed = vi.fn();
+    incoming.completed.subscribe(completed);
+    previous.completed.subscribe(() => incoming.play());
+    previous.play();
+
+    incoming.play();
+
+    expect(frame.Rotation).toBe(180);
+    expect(completed).toHaveBeenCalledExactlyOnceWith('Completed');
+  });
+
+  it('acquires the whole goal after a cancellation callback writes an earlier property', () => {
+    const frame = trackNode(createFrame({ BackgroundTransparency: 0, Rotation: 0 }));
+    const previous = createTween(frame, { Duration: 1 }, { Rotation: 45 });
+    const incoming = createTween(
+      frame,
+      { Duration: 1, EasingStyle: 'Linear' },
+      { BackgroundTransparency: 1, Rotation: 180 },
+    );
+    previous.completed.subscribe(() => {
+      frame.BackgroundTransparency = 0.6;
+    });
+    previous.play();
+
+    incoming.play();
+    advance(500);
+
+    expect(incoming.playbackState()).toBe('Playing');
+    expect(frame.BackgroundTransparency).toBeCloseTo(0.8);
+    expect(frame.Rotation).toBe(90);
+  });
+
+  it('rechecks an earlier property claimed by a later cancellation callback', () => {
+    const frame = trackNode(createFrame({ BackgroundTransparency: 0, Rotation: 0 }));
+    const rotation = createTween(frame, { Duration: 1 }, { Rotation: 90 });
+    const transparency = createTween(frame, { Duration: 1 }, { BackgroundTransparency: 0.5 });
+    const replacement = createTween(frame, { Duration: 1 }, { Rotation: 135 });
+    const incoming = createTween(
+      frame,
+      { Duration: 0 },
+      { Rotation: 180, BackgroundTransparency: 1 },
+    );
+    transparency.completed.subscribe(() => replacement.play());
+    rotation.play();
+    transparency.play();
+
+    incoming.play();
+
+    expect(replacement.playbackState()).toBe('Cancelled');
+    expect(incoming.playbackState()).toBe('Completed');
+    expect(frame.Rotation).toBe(180);
+    expect(frame.BackgroundTransparency).toBe(1);
+  });
+
   it('accepts structural values consistently with direct property assignments', () => {
     const position = { ...udim2FromOffset(0, 0), tag: 'start' };
     const goal = { ...udim2FromOffset(100, 50), tag: 'goal' };

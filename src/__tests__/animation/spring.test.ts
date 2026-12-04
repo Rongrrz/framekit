@@ -19,6 +19,22 @@ const { advance, settle } = setupAnimationClock();
 const trackNode = destroyNodesAfterEach();
 
 describe('spring animations', () => {
+  it('starts from the value written during the previous tween’s cancellation', () => {
+    const frame = trackNode(createFrame({ Rotation: 0 }));
+    const reference = trackNode(createFrame({ Rotation: 90 }));
+    const previous = createTween(frame, { Duration: 1 }, { Rotation: 45 });
+    previous.completed.subscribe(() => {
+      frame.Rotation = 90;
+    });
+    previous.play();
+
+    spring(frame, { Rotation: 180 });
+    spring(reference, { Rotation: 180 });
+    advance(100);
+
+    expect(frame.Rotation).toBeCloseTo(reference.Rotation);
+  });
+
   it('retains a goal retargeted by an observer on the settling frame', () => {
     const frame = trackNode(createFrame({ Rotation: 0 }));
     const controller = spring(frame);

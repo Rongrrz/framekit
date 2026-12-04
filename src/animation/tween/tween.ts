@@ -100,6 +100,7 @@ export function createTween<Properties extends InstanceProperties>(
   const completedEmitter = createSignalEmitter<[TweenPlaybackState]>();
   const completed = readonlySignal(completedEmitter);
   let playbackState: TweenPlaybackState = 'Idle';
+  let starting = false;
   let startedAtMs = 0;
   let elapsedBeforePauseMs = 0;
   let startValues = new Map<keyof Properties, DecomposedAnimationValue>();
@@ -127,29 +128,39 @@ export function createTween<Properties extends InstanceProperties>(
   function play(): void {
     assertUsable();
 
-    if (playbackState === 'Playing' || playbackState === 'Delayed') {
+    if (starting || playbackState === 'Playing' || playbackState === 'Delayed') {
       return;
     }
 
-    if (playbackState === 'Paused') {
-      startedAtMs = performance.now() - elapsedBeforePauseMs;
-    } else {
-      const latest = getPropertiesSnapshot(node);
-      const starts = new Map<keyof Properties, DecomposedAnimationValue>();
+    starting = true;
 
-      for (const { property, goal } of preparedGoal) {
-        const start = decomposeAnimationValue(latest[property], String(property));
-        assertCompatibleAnimationValues(start, goal, String(property));
-        starts.set(property, start);
+    try {
+      if (!runner.claim(goalKeys)) {
+        return;
       }
 
-      startValues = starts;
-      elapsedBeforePauseMs = 0;
-      startedAtMs = performance.now();
-    }
+      if (playbackState !== 'Paused') {
+        // Cancellation listeners may have changed the node during the handoff.
+        const latest = getPropertiesSnapshot(node);
+        const starts = new Map<keyof Properties, DecomposedAnimationValue>();
 
-    if (!runner.claim(goalKeys)) {
-      return;
+        for (const { property, goal } of preparedGoal) {
+          const start = decomposeAnimationValue(latest[property], String(property));
+          assertCompatibleAnimationValues(start, goal, String(property));
+          starts.set(property, start);
+        }
+
+        startValues = starts;
+        elapsedBeforePauseMs = 0;
+      }
+
+      startedAtMs = performance.now() - elapsedBeforePauseMs;
+    } catch (error) {
+      runner.release(goalKeys);
+
+      throw error;
+    } finally {
+      starting = false;
     }
 
     playbackState = elapsedBeforePauseMs < delayMs ? 'Delayed' : 'Playing';

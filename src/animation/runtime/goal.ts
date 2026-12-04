@@ -32,21 +32,14 @@ const messagesByKind = {
 
 type PreparedAnimationProperty<Properties extends InstanceProperties> = Readonly<{
   property: keyof Properties;
-  start: DecomposedAnimationValue;
   goal: DecomposedAnimationValue;
 }>;
-
-type ResolveStartValue<Properties extends InstanceProperties> = (
-  property: keyof Properties,
-  currentValue: Properties[keyof Properties],
-) => unknown;
 
 /** Validates and decomposes an animation goal once at the node boundary. */
 export function prepareAnimationGoal<Properties extends InstanceProperties>(
   node: Instance<Properties>,
   goal: AnimationGoal<Properties>,
   kind: AnimationKind,
-  resolveStartValue?: ResolveStartValue<Properties>,
 ): readonly PreparedAnimationProperty<Properties>[] {
   const currentProperties = getPropertiesSnapshot(node);
   // AnimationGoal is a key-restricted Partial<Properties>; this view is used by runtime validation.
@@ -73,14 +66,12 @@ export function prepareAnimationGoal<Properties extends InstanceProperties>(
 
     const goalValue = propertyGoal[property];
     const currentValue = currentProperties[property];
-    const startValue = resolveStartValue ? resolveStartValue(property, currentValue) : currentValue;
-
     try {
-      const start = decomposeAnimationValue(startValue, propertyName);
+      const start = decomposeAnimationValue(currentValue, propertyName);
       const preparedGoal = decomposeAnimationValue(goalValue, propertyName);
       assertCompatibleAnimationValues(start, preparedGoal, propertyName);
 
-      return { property, start, goal: preparedGoal };
+      return { property, goal: preparedGoal };
     } catch (error) {
       if (!(error instanceof TypeError)) {
         throw error;

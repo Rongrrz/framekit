@@ -1,5 +1,6 @@
 import type { Instance, InstanceProperties } from '#internal/runtime/node/instance.js';
 import { getActiveNodeState } from '#internal/runtime/node/registry.js';
+import { getPropertiesSnapshot } from '#internal/runtime/systems/properties.js';
 import {
   createSignalEmitter,
   emitSignalSafely,
@@ -10,7 +11,12 @@ import {
 import { prepareAnimationGoal } from '../runtime/goal.js';
 import { createAnimationRunner } from '../runtime/runner.js';
 import type { AnimatableProperty, AnimationGoal } from '../runtime/types.js';
-import { composeAnimationValue, type AnimationValueKind } from '../runtime/value.js';
+import {
+  assertCompatibleAnimationValues,
+  composeAnimationValue,
+  decomposeAnimationValue,
+  type AnimationValueKind,
+} from '../runtime/value.js';
 import {
   defaultSpringOptions,
   resolveSpringOptions,
@@ -73,37 +79,48 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     assertUsable();
 
     const springOptions = resolveSpringOptions(options ?? {}, defaultSpringOptions);
-
-    const preparedGoal = prepareAnimationGoal(node, goal, 'spring', (property, currentValue) => {
-      const existingSpring = springsByProperty.get(property);
-
-      return existingSpring
-        ? composeAnimationValue(existingSpring.kind, existingSpring.currentComponents)
-        : currentValue;
-    });
-
+    const preparedGoal = prepareAnimationGoal(node, goal, 'spring');
     const goalProperties = preparedGoal.map(({ property }) => property);
 
     if (!runner.claim(goalProperties)) {
       return;
     }
 
-    for (const { property, start, goal: target } of preparedGoal) {
-      const existingSpring = springsByProperty.get(property);
+    const latest = getPropertiesSnapshot(node);
+    const next = new Map<keyof Properties, PropertySpringState>();
 
-      if (existingSpring) {
-        existingSpring.goalComponents = target.components;
-        existingSpring.options = springOptions;
-        continue;
+    try {
+      for (const { property, goal: target } of preparedGoal) {
+        const existingSpring = springsByProperty.get(property);
+
+        if (existingSpring) {
+          next.set(property, {
+            ...existingSpring,
+            goalComponents: target.components,
+            options: springOptions,
+          });
+
+          continue;
+        }
+
+        const start = decomposeAnimationValue(latest[property], String(property));
+        assertCompatibleAnimationValues(start, target, String(property));
+        next.set(property, {
+          kind: start.kind,
+          currentComponents: start.components,
+          goalComponents: target.components,
+          velocityComponents: start.components.map(() => 0),
+          options: springOptions,
+        });
       }
+    } catch (error) {
+      runner.release(goalProperties.filter((property) => !springsByProperty.has(property)));
 
-      springsByProperty.set(property, {
-        kind: target.kind,
-        currentComponents: start.components,
-        goalComponents: target.components,
-        velocityComponents: start.components.map(() => 0),
-        options: springOptions,
-      });
+      throw error;
+    }
+
+    for (const [property, state] of next) {
+      springsByProperty.set(property, state);
     }
 
     scheduleNextFrame();

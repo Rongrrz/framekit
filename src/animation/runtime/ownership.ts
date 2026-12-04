@@ -25,17 +25,16 @@ export function claimAnimationProperties<Properties extends InstanceProperties>(
 ): boolean {
   const newlyClaimedProperties: (keyof Properties)[] = [];
 
+  // Cancellation callbacks may write or animate any property in the incoming goal.
+  // Resolve those conflicts before subscribing to writes for the new claims.
+  if (!resolveIncomingConflicts(node, properties, owner)) {
+    return false;
+  }
+
   try {
     for (const property of properties) {
       if (claimsByNode.get(node)?.get(property)?.owner === owner) {
         continue;
-      }
-
-      cancelConflictingPropertyOwners(node, property, owner);
-
-      // Releasing a conflicting tween can invoke observers that dispose the incoming owner.
-      if (owner.isDisposed()) {
-        return false;
       }
 
       const claim = createPropertyClaim(node, property, owner);
@@ -49,6 +48,32 @@ export function claimAnimationProperties<Properties extends InstanceProperties>(
   }
 
   return true;
+}
+
+function resolveIncomingConflicts(
+  node: Instance,
+  properties: readonly PropertyKey[],
+  owner: AnimationOwner,
+): boolean {
+  const cancelledByProperty = new Map<PropertyKey, Set<AnimationOwner>>();
+
+  while (!owner.isDisposed()) {
+    const property = properties.find((key) => {
+      const current = claimsByNode.get(node)?.get(key)?.owner;
+
+      return current !== undefined && current !== owner;
+    });
+
+    if (property === undefined) {
+      return true;
+    }
+
+    const cancelled = cancelledByProperty.get(property) ?? new Set<AnimationOwner>();
+    cancelledByProperty.set(property, cancelled);
+    cancelConflictingPropertyOwners(node, property, owner, cancelled);
+  }
+
+  return false;
 }
 
 export function releaseAnimationProperties(
@@ -162,11 +187,19 @@ function cancelConflictingPropertyOwners(
   node: Instance,
   property: PropertyKey,
   ownerToKeep?: AnimationOwner,
+  cancelled = new Set<AnimationOwner>(),
 ): void {
   const errors: unknown[] = [];
   let owner = claimsByNode.get(node)?.get(property)?.owner;
 
   while (owner && owner !== ownerToKeep && !ownerToKeep?.isDisposed()) {
+    if (cancelled.has(owner)) {
+      errors.push(new Error(`Animation owner reclaimed property "${String(property)}".`));
+      break;
+    }
+
+    cancelled.add(owner);
+
     try {
       owner.cancelPropertyFromConflict(property);
     } catch (error) {
