@@ -4,17 +4,14 @@ import { preserveAttributes } from '#internal/dom/attributes.js';
 import { createRealmAbortController } from '#internal/dom/environment.js';
 import { preserveInlineStyles } from '#internal/dom/styles.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
-import {
-  assertAllowedValue,
-  assertFiniteNumber,
-  assertPositiveFinite,
-} from '#internal/validation.js';
+import { assertAllowedValue } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
 import { udim2 } from '#values/udim.js';
 import { vector2 } from '#values/vector2.js';
 
 import { watchCurrentValue } from './owned-value.js';
+import { createSliderRange } from './slider-range.js';
 
 /** Range and state for a single-thumb slider composed from existing GUI objects. */
 export type SliderOptions = Readonly<{
@@ -39,23 +36,10 @@ export const bindSlider = (
 ): Unsubscribe => {
   const min = options.min ?? 0;
   const max = options.max ?? 100;
-  const step = options.step ?? 1;
+  const range = createSliderRange(min, max, options.step ?? 1);
   const orientation = options.orientation ?? 'Horizontal';
-  assertFiniteNumber(min, 'Slider minimum');
-  assertFiniteNumber(max, 'Slider maximum');
-  assertPositiveFinite(max - min, 'Slider range');
-  assertPositiveFinite(step, 'Slider step');
   assertAllowedValue(orientation, ['Horizontal', 'Vertical'], 'slider orientation');
-
-  const validateValue = (value: number): void => {
-    assertFiniteNumber(value, 'Slider value');
-
-    if (value < min || value > max) {
-      throw new RangeError('Slider value must be within its range.');
-    }
-  };
-
-  validateValue(options.value.get());
+  range.validate(options.value.get());
 
   const element = thumb.unsafeElement;
   const trackElement = track.unsafeElement;
@@ -126,16 +110,6 @@ export const bindSlider = (
     );
   };
 
-  const setValue = (value: number): void => {
-    const snapped =
-      value <= min
-        ? min
-        : value >= max
-          ? max
-          : Number((min + Math.round((value - min) / step) * step).toPrecision(15));
-    options.value.set(Math.max(min, Math.min(max, snapped)));
-  };
-
   const movePointer = (event: PointerEvent): void => {
     const bounds = trackElement.getBoundingClientRect();
     const length = horizontal ? bounds.width : bounds.height;
@@ -147,7 +121,7 @@ export const bindSlider = (
     const offset =
       (horizontal ? event.clientX - bounds.left : event.clientY - bounds.top) - (drag?.offset ?? 0);
     const ratio = offset / length;
-    setValue(min + (horizontal ? ratio : 1 - ratio) * (max - min));
+    options.value.set(range.valueAtFraction(horizontal ? ratio : 1 - ratio));
   };
 
   const updateDisabled = (): void => {
@@ -236,26 +210,15 @@ export const bindSlider = (
             return;
           }
 
-          const value = options.value.get();
-          let next: number;
+          const next = range.valueForKey(event.key, options.value.get());
 
-          if (event.key === 'Home') {
-            next = min;
-          } else if (event.key === 'End') {
-            next = max;
-          } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
-            next = min + (Math.floor((value - min) / step + 1e-10) + 1) * step;
-          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
-            next = min + (Math.ceil((value - min) / step - 1e-10) - 1) * step;
-          } else if (event.key === 'PageUp' || event.key === 'PageDown') {
-            next = value + (event.key === 'PageUp' ? 10 : -10) * step;
-          } else {
+          if (next === undefined) {
             return;
           }
 
           event.preventDefault();
           cancel();
-          setValue(next);
+          options.value.set(next);
         }),
       );
 
@@ -270,8 +233,8 @@ export const bindSlider = (
       }
 
       const unwatch = watchCurrentValue(thumb, options.value, (value) => {
-        validateValue(value);
-        const ratio = (value - min) / (max - min);
+        range.validate(value);
+        const ratio = range.fraction(value);
         element.setAttribute('aria-valuenow', String(value));
         thumb.Position = horizontal ? udim2(ratio, 0, 0.5, 0) : udim2(0.5, 0, 1 - ratio, 0);
       });

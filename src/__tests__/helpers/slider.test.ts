@@ -66,6 +66,43 @@ it('snaps fractional keyboard steps and reaches endpoints outside the step grid'
   expect(thumb.unsafeElement.tabIndex).toBe(-1);
 });
 
+it('preserves small keyboard increments on a large nonzero range', () => {
+  const min = 1_000_000_000_000_000;
+  const { track, thumb, value } = createSlider(min);
+  bindSlider(track, thumb, { value, min, max: min + 20, step: 0.25 });
+
+  const press = (key: string): void => {
+    thumb.unsafeElement.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
+  };
+
+  press('ArrowRight');
+  expect(value.get()).toBe(min + 0.25);
+  press('ArrowRight');
+  expect(value.get()).toBe(min + 0.5);
+  press('ArrowLeft');
+  expect(value.get()).toBe(min + 0.25);
+  expect(thumb.unsafeElement.getAttribute('aria-valuenow')).toBe(String(min + 0.25));
+});
+
+it.each([
+  { min: 0, step: Number.MIN_VALUE, x: 50, expected: 0.25, fraction: 0.25 },
+  { min: -1e16, step: 1, x: 200, expected: 1, fraction: 1 },
+])('maps pointer input across the range with minimum $min and step $step', (options) => {
+  const { min, step, x, expected, fraction } = options;
+  const { track, thumb, value } = createSlider(min);
+  vi.spyOn(track.unsafeElement, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 200, 20),
+  );
+  bindSlider(track, thumb, { value, min, max: 1, step });
+
+  track.unsafeElement.dispatchEvent(
+    new PointerEvent('pointerdown', { pointerId: 7, button: 0, clientX: x, cancelable: true }),
+  );
+
+  expect(value.get()).toBe(expected);
+  expect(thumb.Position).toEqual(udim2(fraction, 0, 0.5, 0));
+});
+
 it('releases pointer capture on disable and destruction and ignores later pointer movement', () => {
   const { track, thumb, value } = createSlider();
   vi.spyOn(track.unsafeElement, 'getBoundingClientRect').mockReturnValue(
