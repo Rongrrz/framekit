@@ -215,3 +215,73 @@ test('dragging and resizing preserve anchors and scale, honor bounds, and releas
   await expect(header).not.toHaveAttribute('tabindex');
   await expect(header).toHaveCSS('touch-action', 'auto');
 });
+
+test('dragging and resizing follow viewport pixels with both ancestor and target UIScale', async ({
+  page,
+}) => {
+  await openFrameKit(page);
+  await page.evaluate(() => {
+    const {
+      bindDraggable,
+      bindResizable,
+      createFrame,
+      createScreenGui,
+      createUIScale,
+      setAccessibility,
+      udim2FromOffset,
+      vector2,
+    } = window.framekit;
+    const root = createScreenGui();
+    const parent = createFrame({
+      Position: udim2FromOffset(200, 160),
+      Size: udim2FromOffset(400, 360),
+    });
+    const card = createFrame({
+      Position: udim2FromOffset(180, 210),
+      Size: udim2FromOffset(120, 100),
+      AnchorPoint: vector2(0.25, 0.75),
+    });
+    const title = createFrame({ Size: udim2FromOffset(80, 24) });
+    const grip = createFrame({
+      Position: udim2FromOffset(100, 0),
+      Size: udim2FromOffset(20, 20),
+    });
+
+    parent.Parent = root;
+    card.Parent = parent;
+    title.Parent = grip.Parent = card;
+    createUIScale({ Scale: 0.5 }).Parent = parent;
+    createUIScale({ Scale: 2 }).Parent = card;
+    setAccessibility(card, { role: 'group', label: 'Scaled card' });
+    setAccessibility(title, { role: 'group', label: 'Move scaled card' });
+    setAccessibility(grip, { role: 'separator', label: 'Resize scaled card' });
+    bindDraggable(card, { handle: title });
+    bindResizable(card, { handle: grip, edge: 'TopRight' });
+    root.mount('#root');
+  });
+
+  const card = page.getByRole('group', { name: 'Scaled card', exact: true });
+  const title = (await page.getByRole('group', { name: 'Move scaled card' }).boundingBox())!;
+  const initial = (await card.boundingBox())!;
+  await page.mouse.move(title.x + 20, title.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 50, title.y + 30);
+  await page.mouse.up();
+
+  const moved = (await card.boundingBox())!;
+  expect(moved.x).toBeCloseTo(initial.x + 30);
+  expect(moved.y).toBeCloseTo(initial.y + 18);
+  expect(moved.width).toBeCloseTo(initial.width);
+  expect(moved.height).toBeCloseTo(initial.height);
+
+  const grip = page.getByRole('separator', { name: 'Resize scaled card' });
+  await grip.focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('ArrowUp');
+
+  const resized = (await card.boundingBox())!;
+  expect(resized.x).toBeCloseTo(moved.x);
+  expect(resized.width).toBeCloseTo(moved.width + 8);
+  expect(resized.y).toBeCloseTo(moved.y - 24);
+  expect(resized.height).toBeCloseTo(moved.height + 24);
+});

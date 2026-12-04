@@ -1,6 +1,6 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
-import { udim2 } from '#values/udim.js';
+import { udim2, type UDim2 } from '#values/udim.js';
 
 import type { ResizeEdge } from './drag-resize.js';
 
@@ -12,8 +12,9 @@ export type DragGeometry = Readonly<{
   rectangle: Rectangle;
   position: GuiObject['Position'];
   size: GuiObject['Size'];
-  scaleX: number;
-  scaleY: number;
+  sizeScaleX: number;
+  sizeScaleY: number;
+  targetScale: number;
 }>;
 
 type AxisResize = Readonly<{
@@ -30,6 +31,9 @@ type AxisResize = Readonly<{
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(value, Math.max(min, max)));
+
+const shiftOffsets = (value: UDim2, x: number, y: number): UDim2 =>
+  udim2(value.X.Scale, value.X.Offset + x, value.Y.Scale, value.Y.Offset + y);
 
 function resizeAxis(
   axis: AxisResize,
@@ -89,13 +93,15 @@ export const createDragGeometry = (
     }
 
     const style = window.getComputedStyle(target.unsafeElement);
+    const scale = target.getChildren().find((child) => child.isA('UIScale'));
 
     return {
       rectangle,
       position: target.Position,
       size: target.Size,
-      scaleX: rectangle.width / (parseFloat(style.width) || rectangle.width),
-      scaleY: rectangle.height / (parseFloat(style.height) || rectangle.height),
+      sizeScaleX: rectangle.width / (parseFloat(style.width) || rectangle.width),
+      sizeScaleY: rectangle.height / (parseFloat(style.height) || rectangle.height),
+      targetScale: scale?.Scale ?? 1,
     };
   };
 
@@ -111,88 +117,74 @@ export const createDragGeometry = (
     const top = boundary.top + inset;
     const right = boundary.left + boundary.width - inset;
     const bottom = boundary.top + boundary.height - inset;
-    const original = start.rectangle;
-    let rectangle: Rectangle;
+
+    const { rectangle, sizeScaleX, sizeScaleY, targetScale } = start;
+    // Position is expressed in the parent space. Size also passes through the target's scale.
+    const positionScaleX = sizeScaleX / targetScale;
+    const positionScaleY = sizeScaleY / targetScale;
 
     if (edge === 'Move') {
-      rectangle = {
-        left: clamp(original.left + dx, left, right - original.width),
-        top: clamp(original.top + dy, top, bottom - original.height),
-        width: original.width,
-        height: original.height,
-      };
-    } else {
-      if (target.AutomaticSize !== 'None') {
-        return;
-      }
-
-      const constraint = target.getChildren().find((node) => node.isA('UISizeConstraint'));
-      const horizontal = resizeAxis(
-        {
-          start: original.left,
-          length: original.width,
-          boundStart: left,
-          boundEnd: right,
-          minimumSize: constraint?.MinSize.X ?? 0,
-          maximumSize: constraint?.MaxSize.X ?? Number.MAX_SAFE_INTEGER,
-          pixelScale: start.scaleX,
-          delta: dx,
-          side: horizontalSide,
-        },
-        extreme,
+      const movedLeft = clamp(rectangle.left + dx, left, right - rectangle.width);
+      const movedTop = clamp(rectangle.top + dy, top, bottom - rectangle.height);
+      target.Position = shiftOffsets(
+        start.position,
+        (movedLeft - rectangle.left) / positionScaleX,
+        (movedTop - rectangle.top) / positionScaleY,
       );
-
-      const vertical = resizeAxis(
-        {
-          start: original.top,
-          length: original.height,
-          boundStart: top,
-          boundEnd: bottom,
-          minimumSize: constraint?.MinSize.Y ?? 0,
-          maximumSize: constraint?.MaxSize.Y ?? Number.MAX_SAFE_INTEGER,
-          pixelScale: start.scaleY,
-          delta: dy,
-          side: verticalSide,
-        },
-        extreme,
-      );
-
-      rectangle = {
-        left: horizontal.start,
-        top: vertical.start,
-        width: horizontal.length,
-        height: vertical.length,
-      };
-    }
-
-    const widthChange = (rectangle.width - original.width) / start.scaleX;
-    const heightChange = (rectangle.height - original.height) / start.scaleY;
-    const anchor = target.AnchorPoint;
-    const position = udim2(
-      start.position.X.Scale,
-      start.position.X.Offset +
-        (rectangle.left - original.left) / start.scaleX +
-        anchor.X * widthChange,
-      start.position.Y.Scale,
-      start.position.Y.Offset +
-        (rectangle.top - original.top) / start.scaleY +
-        anchor.Y * heightChange,
-    );
-
-    if (edge === 'Move') {
-      target.setProperties({ Position: position });
 
       return;
     }
 
+    if (target.AutomaticSize !== 'None') {
+      return;
+    }
+
+    const constraint = target.getChildren().find((node) => node.isA('UISizeConstraint'));
+    const horizontal = resizeAxis(
+      {
+        start: rectangle.left,
+        length: rectangle.width,
+        boundStart: left,
+        boundEnd: right,
+        minimumSize: constraint?.MinSize.X ?? 0,
+        maximumSize: constraint?.MaxSize.X ?? Number.MAX_SAFE_INTEGER,
+        pixelScale: sizeScaleX,
+        delta: dx,
+        side: horizontalSide,
+      },
+      extreme,
+    );
+
+    const vertical = resizeAxis(
+      {
+        start: rectangle.top,
+        length: rectangle.height,
+        boundStart: top,
+        boundEnd: bottom,
+        minimumSize: constraint?.MinSize.Y ?? 0,
+        maximumSize: constraint?.MaxSize.Y ?? Number.MAX_SAFE_INTEGER,
+        pixelScale: sizeScaleY,
+        delta: dy,
+        side: verticalSide,
+      },
+      extreme,
+    );
+
+    const widthChange = (horizontal.length - rectangle.width) / sizeScaleX;
+    const heightChange = (vertical.length - rectangle.height) / sizeScaleY;
+    const anchor = target.AnchorPoint;
+    // UIScale uses the center as its transform origin, so resizing also moves that origin.
+    const centerCorrection = (targetScale - 1) / 2;
+
     target.setProperties({
-      Position: position,
-      Size: udim2(
-        start.size.X.Scale,
-        start.size.X.Offset + widthChange,
-        start.size.Y.Scale,
-        start.size.Y.Offset + heightChange,
+      Position: shiftOffsets(
+        start.position,
+        (horizontal.start - rectangle.left) / positionScaleX +
+          (anchor.X * targetScale + centerCorrection) * widthChange,
+        (vertical.start - rectangle.top) / positionScaleY +
+          (anchor.Y * targetScale + centerCorrection) * heightChange,
       ),
+      Size: shiftOffsets(start.size, widthChange, heightChange),
     });
   };
 
