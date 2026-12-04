@@ -1,8 +1,8 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
-import { getEventOrigin } from '#internal/dom/environment.js';
+import { createRealmAbortController, getEventOrigin } from '#internal/dom/environment.js';
 import { preserveInlineStyles } from '#internal/dom/styles.js';
-import { runCleanups } from '#internal/errors.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertNonNegativeFinite } from '#internal/validation.js';
 import type { Unsubscribe } from '#state/signal.js';
@@ -46,6 +46,13 @@ const resizeCursors: Record<ResizeEdge, string> = {
   BottomLeft: 'nesw-resize',
 };
 
+const arrowDirections = new Map<string, readonly [x: number, y: number]>([
+  ['ArrowLeft', [-1, 0]],
+  ['ArrowRight', [1, 0]],
+  ['ArrowUp', [0, -1]],
+  ['ArrowDown', [0, 1]],
+]);
+
 /**
  * Moves a freely positioned, unrotated GUI with pointer capture or arrow keys (Shift for fine steps).
  * Interactive descendants keep their normal behavior. Disposal releases capture and restores handle styling.
@@ -77,10 +84,12 @@ const bindGeometry = (
 ): Unsubscribe => {
   const document = target.unsafeElement.ownerDocument;
   const window = document.defaultView;
+  const bounds = options.bounds;
   const inset = options.inset ?? 0;
+  const owners = new Set([target, handle, bounds]);
   assertNonNegativeFinite(inset, 'Inset');
 
-  for (const node of [target, handle, options.bounds]) {
+  for (const node of owners) {
     if (node && (node.isDestroyed() || node.unsafeElement.ownerDocument !== document)) {
       throw new TypeError('Dragging and resizing require live GUI objects in the same document.');
     }
@@ -93,13 +102,7 @@ const bindGeometry = (
   const element = handle.unsafeElement;
   const restoreAttributes = preserveAttributes(element, ['tabindex']);
   const restoreStyles = preserveInlineStyles(element, ['touch-action', 'user-select', 'cursor']);
-  const cursor = edge === 'Move' ? 'move' : resizeCursors[edge];
-  element.style.touchAction = 'none';
-  element.style.userSelect = 'none';
-  element.style.cursor = cursor;
-  element.tabIndex = 0;
-
-  const { read, change } = createDragGeometry(target, window, edge, inset, options.bounds);
+  const { read, change } = createDragGeometry(target, window, edge, inset, bounds);
   let drag: Readonly<{ id: number; x: number; y: number; geometry: DragGeometry }> | undefined;
   let disposed = false;
   const stops: Unsubscribe[] = [];
@@ -131,108 +134,119 @@ const bindGeometry = (
     );
   };
 
-  stops.push(target.onDestroy(dispose));
+  const startPointer = (event: PointerEvent): void => {
+    if (event.defaultPrevented || event.button !== 0 || drag) {
+      return;
+    }
 
-  if (handle !== target) {
-    stops.push(handle.onDestroy(dispose));
-  }
+    const origin = getEventOrigin(event);
 
-  stops.push(
-    handle.on('pointerdown', (event) => {
-      if (event.defaultPrevented || event.button !== 0 || drag) {
+    if (origin instanceof window.Element) {
+      const control = origin.closest(
+        'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"])',
+      );
+
+      if (control && control !== element) {
         return;
       }
+    }
 
-      const origin = getEventOrigin(event);
+    if (!read()) {
+      return;
+    }
 
-      if (origin instanceof window.Element) {
-        const control = origin.closest(
-          'button, input, textarea, select, a[href], [contenteditable]:not([contenteditable="false"])',
-        );
+    event.preventDefault();
+    handle.focus({ preventScroll: true });
 
-        if (control && control !== element) {
-          return;
+    if (disposed || drag) {
+      return;
+    }
+
+    // Focus callbacks can reposition the target before capture starts.
+    const geometry = read();
+
+    if (geometry) {
+      handle.setPointerCapture(event.pointerId);
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, geometry };
+    }
+  };
+
+  const movePointer = (event: PointerEvent): void => {
+    if (drag?.id === event.pointerId) {
+      change(drag.geometry, event.clientX - drag.x, event.clientY - drag.y);
+    }
+  };
+
+  const handleKey = (event: KeyboardEvent): void => {
+    if (
+      event.defaultPrevented ||
+      getEventOrigin(event) !== element ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.isComposing
+    ) {
+      return;
+    }
+
+    if (event.key === 'Escape' && drag) {
+      event.preventDefault();
+      cancel();
+
+      return;
+    }
+
+    const extreme =
+      edge !== 'Move' && (event.key === 'Home' || event.key === 'End') ? event.key : undefined;
+    const direction = arrowDirections.get(event.key);
+
+    if (!extreme && !direction) {
+      return;
+    }
+
+    const geometry = read();
+
+    if (!geometry) {
+      return;
+    }
+
+    event.preventDefault();
+    cancel();
+
+    const step = event.shiftKey ? 8 : 24;
+    const [x, y] = direction ?? [0, 0];
+    change(geometry, x * step, y * step, extreme);
+  };
+
+  return withCleanupOnError(
+    () => {
+      element.style.touchAction = 'none';
+      element.style.userSelect = 'none';
+      element.style.cursor = edge === 'Move' ? 'move' : resizeCursors[edge];
+      element.tabIndex = 0;
+
+      for (const node of owners) {
+        if (node) {
+          stops.push(node.onDestroy(dispose));
         }
       }
 
-      const geometry = read();
+      stops.push(handle.on('pointerdown', startPointer));
+      stops.push(handle.on('pointermove', movePointer));
 
-      if (!geometry) {
-        return;
+      for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+        stops.push(handle.on(event, finishPointer));
       }
 
-      event.preventDefault();
-      handle.focus({ preventScroll: true });
+      stops.push(handle.on('keydown', handleKey));
 
-      if (disposed || drag) {
-        return;
-      }
+      const controller = createRealmAbortController(element);
+      stops.push(() => controller.abort());
+      window.addEventListener('blur', cancel, { signal: controller.signal });
 
-      handle.setPointerCapture(event.pointerId);
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, geometry };
-    }),
-
-    handle.on('pointermove', (event) => {
-      if (drag?.id === event.pointerId) {
-        change(drag.geometry, event.clientX - drag.x, event.clientY - drag.y);
-      }
-    }),
-
-    handle.on('pointerup', finishPointer),
-    handle.on('pointercancel', finishPointer),
-    handle.on('lostpointercapture', finishPointer),
-
-    handle.on('keydown', (event) => {
-      if (
-        event.defaultPrevented ||
-        getEventOrigin(event) !== element ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.isComposing
-      ) {
-        return;
-      }
-
-      if (event.key === 'Escape' && drag) {
-        event.preventDefault();
-        cancel();
-
-        return;
-      }
-
-      const extreme =
-        edge !== 'Move' && (event.key === 'Home' || event.key === 'End') ? event.key : undefined;
-
-      if (!extreme && !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
-        return;
-      }
-
-      const geometry = read();
-
-      if (!geometry) {
-        return;
-      }
-
-      event.preventDefault();
-      cancel();
-      const step = event.shiftKey ? 8 : 24;
-      change(
-        geometry,
-        event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
-        event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
-        extreme,
-      );
-    }),
+      return dispose;
+    },
+    dispose,
+    'Drag or resize setup and cleanup failed.',
   );
-
-  if (options.bounds && options.bounds !== target && options.bounds !== handle) {
-    stops.push(options.bounds.onDestroy(dispose));
-  }
-
-  const controller = new window.AbortController();
-  window.addEventListener('blur', cancel, { signal: controller.signal });
-  stops.push(() => controller.abort());
-
-  return dispose;
 };
