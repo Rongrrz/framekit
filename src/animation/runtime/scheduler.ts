@@ -10,13 +10,9 @@ let scheduledFrame: ReturnType<typeof requestAnimationFrame> | undefined;
 
 let runningFrame = false;
 
-export function isAnimationTaskScheduled(task: AnimationFrameTask): boolean {
-  return activeTasks.has(task) || pendingTasks.has(task);
-}
-
 /** Schedules persistent animation work behind the runtime's single browser-frame callback. */
 export function scheduleAnimationTask(task: AnimationFrameTask): void {
-  if (isAnimationTaskScheduled(task)) {
+  if (activeTasks.has(task) || pendingTasks.has(task)) {
     return;
   }
 

@@ -45,6 +45,7 @@ export type SpringBinding<Properties extends InstanceProperties> = {
 
 type PropertySpringState = {
   kind: AnimationValueKind;
+  updatedAtMs: number;
   currentComponents: number[];
   goalComponents: number[];
   velocityComponents: number[];
@@ -63,7 +64,6 @@ export function createSpringBinding<Properties extends InstanceProperties>(
   const springSolution: SpringSolution = { value: 0, velocity: 0 };
   const completedEmitter = createSignalEmitter<[]>();
   const completed = readonlySignal(completedEmitter);
-  let previousTimestampMs = 0;
 
   const runner = createAnimationRunner(node, {
     frame: advanceSprings,
@@ -87,26 +87,33 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     }
 
     const latest = getPropertiesSnapshot(node);
-    const next = new Map<keyof Properties, PropertySpringState>();
+    const nowMs = performance.now();
+    const updates = new Map<keyof Properties, PropertySpringState>();
 
     try {
       for (const { property, goal: target } of preparedGoal) {
         const existingSpring = springsByProperty.get(property);
 
         if (existingSpring) {
-          next.set(property, {
+          const updated = {
             ...existingSpring,
-            goalComponents: target.components,
-            options: springOptions,
-          });
+            currentComponents: [...existingSpring.currentComponents],
+            velocityComponents: [...existingSpring.velocityComponents],
+          };
+          // Velocity and displacement both evolve under the old goal up to the retarget time.
+          advancePropertySpring(updated, nowMs, springSolution);
+          updated.goalComponents = target.components;
+          updated.options = springOptions;
+          updates.set(property, updated);
 
           continue;
         }
 
         const start = decomposeAnimationValue(latest[property], String(property));
         assertCompatibleAnimationValues(start, target, String(property));
-        next.set(property, {
+        updates.set(property, {
           kind: start.kind,
+          updatedAtMs: nowMs,
           currentComponents: start.components,
           goalComponents: target.components,
           velocityComponents: start.components.map(() => 0),
@@ -119,11 +126,11 @@ export function createSpringBinding<Properties extends InstanceProperties>(
       throw error;
     }
 
-    for (const [property, state] of next) {
+    for (const [property, state] of updates) {
       springsByProperty.set(property, state);
     }
 
-    scheduleNextFrame();
+    runner.schedule();
   }
 
   function stop(property?: AnimatableProperty<Properties>): void {
@@ -163,15 +170,6 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     }
   }
 
-  function scheduleNextFrame(): void {
-    if (runner.isScheduled()) {
-      return;
-    }
-
-    previousTimestampMs = performance.now();
-    runner.schedule();
-  }
-
   function advanceSprings(timestampMs: number): void {
     if (springsByProperty.size === 0 || runner.isDestroyed()) {
       runner.cancelFrame();
@@ -179,12 +177,10 @@ export function createSpringBinding<Properties extends InstanceProperties>(
       return;
     }
 
-    const deltaTimeSeconds = Math.max(0, (timestampMs - previousTimestampMs) / 1000);
-    previousTimestampMs = timestampMs;
     settledProperties.clear();
 
     for (const [property, springState] of springsByProperty) {
-      if (advancePropertySpring(springState, deltaTimeSeconds, springSolution)) {
+      if (advancePropertySpring(springState, timestampMs, springSolution)) {
         settledProperties.set(property, springState.goalComponents);
       }
 
@@ -241,9 +237,11 @@ export function createSpringBinding<Properties extends InstanceProperties>(
 /** Advances every component together so structured values settle as a single property. */
 function advancePropertySpring(
   state: PropertySpringState,
-  deltaTimeSeconds: number,
+  timestampMs: number,
   solution: SpringSolution,
 ): boolean {
+  const elapsedSeconds = Math.max(0, (timestampMs - state.updatedAtMs) / 1000);
+  state.updatedAtMs = Math.max(state.updatedAtMs, timestampMs);
   let settled = true;
 
   for (let index = 0; index < state.currentComponents.length; index += 1) {
@@ -253,7 +251,7 @@ function advancePropertySpring(
       state.currentComponents[index]!,
       state.velocityComponents[index]!,
       goal,
-      deltaTimeSeconds,
+      elapsedSeconds,
       state.options,
       solution,
     );

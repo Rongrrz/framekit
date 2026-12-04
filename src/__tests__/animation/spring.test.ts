@@ -35,6 +35,39 @@ describe('spring animations', () => {
     expect(frame.Rotation).toBeCloseTo(reference.Rotation);
   });
 
+  it('measures elapsed time independently for a property started between frames', () => {
+    const frame = trackNode(createFrame({ BackgroundTransparency: 0 }));
+    const reference = trackNode(createFrame({ BackgroundTransparency: 0 }));
+    spring(frame, { Rotation: 90 });
+    advance(100);
+
+    const now = vi.spyOn(performance, 'now').mockReturnValue(190);
+    spring(frame, { BackgroundTransparency: 1 });
+    spring(reference, { BackgroundTransparency: 1 });
+    now.mockRestore();
+    advance(100);
+
+    expect(frame.BackgroundTransparency).toBeCloseTo(reference.BackgroundTransparency, 8);
+  });
+
+  it('advances the previous goal to the retarget time before applying the new one', () => {
+    const frame = trackNode(createFrame({ Rotation: 0 }));
+    const reference = trackNode(createFrame({ Rotation: 0 }));
+    spring(frame, { Rotation: 180 });
+    spring(reference, { Rotation: 180 });
+    advance(100);
+
+    const now = vi.spyOn(performance, 'now').mockReturnValue(190);
+    spring(frame, { Rotation: 0 });
+    now.mockRestore();
+    advance(90);
+
+    expect(frame.Rotation).toBeCloseTo(reference.Rotation, 8);
+    spring(reference, { Rotation: 0 });
+    advance(10);
+    expect(frame.Rotation).toBeCloseTo(reference.Rotation, 8);
+  });
+
   it('retains a goal retargeted by an observer on the settling frame', () => {
     const frame = trackNode(createFrame({ Rotation: 0 }));
     const controller = spring(frame);

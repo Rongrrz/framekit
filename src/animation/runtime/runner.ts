@@ -7,11 +7,7 @@ import {
   releaseAnimationProperties,
   type AnimationOwner,
 } from './ownership.js';
-import {
-  cancelAnimationTask,
-  isAnimationTaskScheduled,
-  scheduleAnimationTask,
-} from './scheduler.js';
+import { cancelAnimationTask, scheduleAnimationTask } from './scheduler.js';
 
 type AnimationRunner<Properties extends InstanceProperties> = {
   claim(properties: readonly (keyof Properties)[]): boolean;
@@ -19,7 +15,6 @@ type AnimationRunner<Properties extends InstanceProperties> = {
   apply(patch: Partial<Properties>): void;
   schedule(): void;
   cancelFrame(): void;
-  isScheduled(): boolean;
   isDestroyed(): boolean;
   assertUsable(message: string): void;
   dispose(): void;
@@ -94,7 +89,6 @@ export function createAnimationRunner<Properties extends InstanceProperties>(
     apply,
     schedule,
     cancelFrame,
-    isScheduled: () => isAnimationTaskScheduled(options.frame),
     isDestroyed: () => disposed || lifecycle.isDestroyed(node),
     assertUsable,
     dispose,
