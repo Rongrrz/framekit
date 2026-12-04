@@ -4,6 +4,7 @@ import type { GuiElement } from '../node/gui-node.js';
 import type { Instance } from '../node/instance.js';
 import { getActiveNodeState, getChildren, getNodeState } from '../node/registry.js';
 import { unlinkNodeFromParent } from './hierarchy/mutation.js';
+import { releaseLayout } from './layout-rendering.js';
 import * as rendering from './rendering.js';
 
 /** Recursively destroys a node, its descendants, DOM, and owned resources. */
@@ -40,7 +41,7 @@ export function destroy(node: Instance): void {
       currentState.modifiers.clear();
     }
 
-    rendering.releaseLayout(current);
+    releaseLayout(current);
   }
 
   const errors: unknown[] = [];
