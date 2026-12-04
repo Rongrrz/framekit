@@ -1,6 +1,6 @@
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 
-import { createSignalEmitter, emitSignalSafely, type Unsubscribe } from './signal.js';
+import { createValueChangeSignal, type Unsubscribe } from './signal.js';
 import type { ReadonlyObservableValue } from './value.js';
 
 /** A readonly value derived from explicitly declared observable dependencies. */
@@ -21,7 +21,7 @@ export function createComputedValue<T>(
   derive: () => T,
 ): ComputedValue<T> {
   const sources = [...new Set(dependencies)];
-  const changedSignal = createSignalEmitter<[T]>();
+  const changedSignal = createValueChangeSignal<T>();
   let observation: Observation<T> | undefined;
 
   const startObservingSources = (): Observation<T> => {
@@ -43,7 +43,7 @@ export function createComputedValue<T>(
       }
 
       started.value = next;
-      emitSignalSafely(changedSignal, next);
+      changedSignal.publish(next);
     };
 
     return withCleanupOnError(

@@ -65,6 +65,25 @@ describe('computed values', () => {
     expect(listener.mock.calls).toEqual([[0]]);
   });
 
+  it('publishes derived changes in order when a listener updates a second dependency', () => {
+    const first = createObservableValue(0);
+    const second = createObservableValue(0);
+    const total = createComputedValue([first, second], () => first.get() + second.get());
+    const received: number[] = [];
+
+    total.onChange((value) => {
+      if (value === 1) {
+        second.set(2);
+      }
+    });
+    total.onChange((value) => received.push(value));
+
+    first.set(1);
+
+    expect(received).toEqual([1, 3]);
+    expect(total.get()).toBe(3);
+  });
+
   it('observes dependencies only while the computed value has listeners', () => {
     const count = createObservableValue(1);
     const derive = vi.fn(() => count.get() * 2);

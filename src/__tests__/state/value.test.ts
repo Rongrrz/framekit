@@ -58,6 +58,30 @@ describe('values', () => {
     );
   });
 
+  it('publishes reentrant changes in order to the listeners present at each write', () => {
+    const value = createObservableValue(0);
+    const received: number[] = [];
+    const lateListener = vi.fn();
+    const currentAfterWrite = vi.fn();
+
+    value.onChange((next) => {
+      if (next === 1) {
+        value.set(2);
+        currentAfterWrite(value.get());
+        value.onChange(lateListener);
+        value.set(3);
+      }
+    });
+    value.onChange((next) => received.push(next));
+
+    value.set(1);
+
+    expect(received).toEqual([1, 2, 3]);
+    expect(currentAfterWrite).toHaveBeenCalledExactlyOnceWith(2);
+    expect(lateListener).toHaveBeenCalledExactlyOnceWith(3);
+    expect(value.get()).toBe(3);
+  });
+
   it('leaves state unchanged when an updater throws', () => {
     const value = createObservableValue(1);
     const listener = vi.fn();

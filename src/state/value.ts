@@ -1,4 +1,4 @@
-import { createSignalEmitter, emitSignalSafely, type Unsubscribe } from './signal.js';
+import { createValueChangeSignal, type Unsubscribe } from './signal.js';
 
 type ValueListener<T> = (value: T) => void;
 
@@ -8,7 +8,7 @@ type ValueUpdater<T> = (currentValue: T) => T;
 export type ReadonlyObservableValue<T> = {
   /** Returns the current value. */
   get(): T;
-  /** Subscribes to later changes and returns an unsubscribe function. */
+  /** Subscribes to later changes in write order and returns an unsubscribe function. */
   onChange(listener: ValueListener<T>): Unsubscribe;
 };
 
@@ -22,7 +22,7 @@ export type ObservableValue<T> = ReadonlyObservableValue<T> & {
 
 /** Creates an observable value that synchronously notifies listeners when it changes. */
 export function createObservableValue<T>(initialValue: T): ObservableValue<T> {
-  const changedSignal = createSignalEmitter<[T]>();
+  const changedSignal = createValueChangeSignal<T>();
   let currentValue = initialValue;
 
   function set(nextValue: T): void {
@@ -31,7 +31,7 @@ export function createObservableValue<T>(initialValue: T): ObservableValue<T> {
     }
 
     currentValue = nextValue;
-    emitSignalSafely(changedSignal, currentValue);
+    changedSignal.publish(currentValue);
   }
 
   function update(updater: ValueUpdater<T>): void {

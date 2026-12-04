@@ -19,36 +19,85 @@ export type SignalEmitter<Arguments extends unknown[] = []> = Signal<Arguments> 
 
 /** Creates a standalone synchronous signal with explicit publishing methods. */
 export function createSignalEmitter<Arguments extends unknown[] = []>(): SignalEmitter<Arguments> {
-  const listeners = new Set<{ listener: (...args: Arguments) => void }>();
+  const { subscribe, snapshot, clear } = createSignalSubscriptions<Arguments>();
 
   return Object.freeze({
-    subscribe: (listener) => {
-      const subscription = { listener };
-      listeners.add(subscription);
+    subscribe,
+    emit: (...args: Arguments) => notifyListeners(snapshot(), args),
+    clear,
+  });
+}
 
-      return () => {
-        listeners.delete(subscription);
-      };
-    },
+/** Publishes value changes in write order, including writes from inside a listener. */
+export function createValueChangeSignal<Value>(): Signal<[Value]> & {
+  publish(value: Value): void;
+} {
+  const { subscribe, snapshot } = createSignalSubscriptions<[Value]>();
+  let pending: { value: Value; listeners: readonly Listener<[Value]>[] }[] | undefined;
 
-    emit: (...args) => {
-      const errors: unknown[] = [];
+  function publish(value: Value): void {
+    // Capture subscriptions when the value changes, even when its delivery is deferred.
+    const change = { value, listeners: snapshot() };
 
-      for (const { listener } of Array.from(listeners)) {
+    if (pending) {
+      pending.push(change);
+
+      return;
+    }
+
+    const changes = [change];
+    pending = changes;
+
+    try {
+      for (const { value, listeners } of changes) {
         try {
-          listener(...args);
+          notifyListeners(listeners, [value]);
         } catch (error) {
-          errors.push(error);
+          reportObserverError(error);
         }
       }
+    } finally {
+      pending = undefined;
+    }
+  }
 
-      throwCollectedErrors(errors, 'Multiple signal listeners failed.');
-    },
+  return { subscribe, publish };
+}
 
-    clear: () => {
-      listeners.clear();
+type Listener<Arguments extends unknown[]> = (...args: Arguments) => void;
+
+function createSignalSubscriptions<Arguments extends unknown[]>() {
+  const subscriptions = new Set<{ listener: Listener<Arguments> }>();
+
+  return {
+    subscribe: (listener: Listener<Arguments>): Unsubscribe => {
+      const subscription = { listener };
+      subscriptions.add(subscription);
+
+      return () => {
+        subscriptions.delete(subscription);
+      };
     },
-  });
+    snapshot: () => Array.from(subscriptions, ({ listener }) => listener),
+    clear: () => subscriptions.clear(),
+  };
+}
+
+function notifyListeners<Arguments extends unknown[]>(
+  listeners: readonly Listener<Arguments>[],
+  args: Arguments,
+): void {
+  const errors: unknown[] = [];
+
+  for (const listener of listeners) {
+    try {
+      listener(...args);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  throwCollectedErrors(errors, 'Multiple signal listeners failed.');
 }
 
 /** Hides publishing methods when an event is exposed to consumers. */
