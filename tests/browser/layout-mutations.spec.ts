@@ -1,5 +1,38 @@
 import { expect, openFrameKit, test } from './fixtures.js';
 
+test('detaching and reattaching a layout restores the current inline gap and its priority', async ({
+  page,
+}) => {
+  await openFrameKit(page);
+  const result = await page.evaluate(() => {
+    const { createFrame, createScreenGui, createUIListLayout, udim } = window.framekit;
+    const root = createScreenGui();
+    const frame = createFrame();
+    frame.Parent = root;
+    root.mount('#root');
+    const layout = createUIListLayout({ Padding: udim(0, 8) });
+    const { style } = frame.unsafeElement;
+
+    return ['13px', '16px'].map((gap) => {
+      style.setProperty('gap', gap, 'important');
+      layout.Parent = frame;
+      const layoutGap = getComputedStyle(frame.unsafeElement).gap;
+      layout.Parent = undefined;
+
+      return {
+        layoutGap,
+        gap: style.getPropertyValue('gap'),
+        priority: style.getPropertyPriority('gap'),
+      };
+    });
+  });
+
+  expect(result).toEqual([
+    { layoutGap: '8px', gap: '13px', priority: 'important' },
+    { layoutGap: '8px', gap: '16px', priority: 'important' },
+  ]);
+});
+
 test('sticky placement holds its layout slot while scrolling and releases back into normal flow', async ({
   page,
 }) => {

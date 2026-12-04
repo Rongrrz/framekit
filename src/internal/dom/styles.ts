@@ -2,7 +2,9 @@ type StyleLayer = 'modifier' | 'layout' | 'parent-layout' | 'placement';
 
 type StyleValues = Readonly<{ [property: string]: string | undefined }>;
 
-type StyleRecord = Record<string, string | undefined>;
+type StyleRecord<Value = string> = Record<string, Value | undefined>;
+
+type InlineDeclaration = Readonly<{ value: string; priority: string }>;
 
 type ElementStyleState = {
   base: StyleRecord;
@@ -10,7 +12,7 @@ type ElementStyleState = {
   layout: StyleValues;
   'parent-layout': StyleValues;
   placement: StyleValues;
-  fallback: StyleRecord;
+  fallback: StyleRecord<InlineDeclaration>;
   rendered: StyleRecord;
 };
 
@@ -24,21 +26,34 @@ export function preserveInlineStyles(
   element: HTMLElement,
   properties: readonly string[],
 ): () => void {
-  const styles = properties.map((property) => ({
-    property,
-    value: element.style.getPropertyValue(property),
-    priority: element.style.getPropertyPriority(property),
-  }));
+  const styles = properties.map(
+    (property) => [property, readInlineStyle(element, property)] as const,
+  );
 
   return () => {
-    for (const { property, value, priority } of styles) {
-      if (value) {
-        element.style.setProperty(property, value, priority);
-      } else {
-        element.style.removeProperty(property);
-      }
+    for (const [property, declaration] of styles) {
+      restoreInlineStyle(element, property, declaration);
     }
   };
+}
+
+function readInlineStyle(element: HTMLElement, property: string): InlineDeclaration {
+  return {
+    value: element.style.getPropertyValue(property),
+    priority: element.style.getPropertyPriority(property),
+  };
+}
+
+function restoreInlineStyle(
+  element: HTMLElement,
+  property: string,
+  { value, priority }: InlineDeclaration,
+): void {
+  if (value) {
+    element.style.setProperty(property, value, priority);
+  } else {
+    element.style.removeProperty(property);
+  }
 }
 
 /** Captures detached default styles, then creates elements with independent override records. */
@@ -62,7 +77,7 @@ export function createStyledElementFactory<Element extends HTMLElement>(
     stylesByElement.set(element, {
       ...defaults,
       base: Object.create(defaults.base) as StyleRecord,
-      fallback: Object.create(defaults.fallback) as StyleRecord,
+      fallback: Object.create(defaults.fallback) as StyleRecord<InlineDeclaration>,
       rendered: Object.create(defaults.rendered) as StyleRecord,
     });
 
@@ -70,8 +85,8 @@ export function createStyledElementFactory<Element extends HTMLElement>(
   };
 }
 
-function copyStyleRecord(values: StyleRecord): StyleRecord {
-  const copy = Object.create(null) as StyleRecord;
+function copyStyleRecord<Value>(values: StyleRecord<Value>): StyleRecord<Value> {
+  const copy = Object.create(null) as StyleRecord<Value>;
 
   for (const property in values) {
     copy[property] = values[property];
@@ -80,7 +95,7 @@ function copyStyleRecord(values: StyleRecord): StyleRecord {
   return copy;
 }
 
-function clearStyleValue(values: StyleRecord, property: string): void {
+function clearStyleValue<Value>(values: StyleRecord<Value>, property: string): void {
   delete values[property];
 
   // Removing an inherited default needs an explicit shadow, or it would become visible again.
@@ -153,7 +168,7 @@ function getStyleState(element: HTMLElement): ElementStyleState {
     layout: emptyStyles,
     'parent-layout': emptyStyles,
     placement: emptyStyles,
-    fallback: Object.create(null) as Record<string, string>,
+    fallback: Object.create(null) as StyleRecord<InlineDeclaration>,
     rendered: Object.create(null) as Record<string, string>,
   };
 
@@ -163,13 +178,15 @@ function getStyleState(element: HTMLElement): ElementStyleState {
 }
 
 function captureFallback(element: HTMLElement, state: ElementStyleState, property: string): void {
-  if (state.base[property] !== undefined || state.fallback[property] !== undefined) {
+  if (
+    state.base[property] !== undefined ||
+    state.fallback[property] !== undefined ||
+    resolveOwnedStyle(state, property) !== undefined
+  ) {
     return;
   }
 
-  const currentValue = element.style.getPropertyValue(property);
-  state.fallback[property] = currentValue;
-  state.rendered[property] = currentValue;
+  state.fallback[property] = readInlineStyle(element, property);
 }
 
 function renderResolvedProperty(
@@ -177,9 +194,19 @@ function renderResolvedProperty(
   state: ElementStyleState,
   property: string,
 ): void {
-  const value = resolveStyleValue(state, property);
+  const value = resolveOwnedStyle(state, property);
 
   if (value === undefined) {
+    const fallback = state.fallback[property];
+
+    if (fallback) {
+      restoreInlineStyle(element, property, fallback);
+      clearStyleValue(state.fallback, property);
+      clearStyleValue(state.rendered, property);
+
+      return;
+    }
+
     if (state.rendered[property] === undefined && !element.style.getPropertyValue(property)) {
       return;
     }
@@ -198,7 +225,7 @@ function renderResolvedProperty(
   state.rendered[property] = value;
 }
 
-function resolveStyleValue(state: ElementStyleState, property: string): string | undefined {
+function resolveOwnedStyle(state: ElementStyleState, property: string): string | undefined {
   if (property === 'display' && state.base[property] === 'none') {
     return 'none';
   }
@@ -209,7 +236,6 @@ function resolveStyleValue(state: ElementStyleState, property: string): string |
     state['parent-layout'][property] ??
     state.layout[property] ??
     state.modifier[property] ??
-    state.base[property] ??
-    state.fallback[property]
+    state.base[property]
   );
 }

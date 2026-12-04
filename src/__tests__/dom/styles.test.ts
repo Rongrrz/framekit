@@ -9,14 +9,17 @@ import {
 
 it('preserves unmanaged inline defaults through cloned layout overrides', () => {
   const template = document.createElement('div');
-  template.style.width = '10px';
+  template.style.setProperty('width', '10px', 'important');
 
   const createElement = createStyledElementFactory(template);
   const first = createElement();
   setStyleLayer(first, 'layout', { width: '20px' });
   setStyleLayer(first, 'layout', {});
   expect(first.style.width).toBe('10px');
-  expect(createElement().style.width).toBe('10px');
+  expect(first.style.getPropertyPriority('width')).toBe('important');
+  const second = createElement();
+  expect(second.style.width).toBe('10px');
+  expect(second.style.getPropertyPriority('width')).toBe('important');
 });
 
 it('captures default styles independently and lets instances remove inherited owners', () => {
@@ -130,4 +133,18 @@ it('keeps hidden base content hidden even when a layout supplies a display mode'
   expect(element.style.display).toBe('flex');
   setStyleLayer(element, 'layout', {});
   expect(element.style.display).toBe('');
+});
+
+it('releases the last derived value after its base owner is removed', () => {
+  const element = document.createElement('div');
+  setStyle(element, 'width', '10px');
+  setStyleLayer(element, 'modifier', { width: '20px' });
+  removeStyle(element, 'width');
+  setStyleLayer(element, 'layout', { width: '30px' });
+  setStyleLayer(element, 'modifier', {});
+  expect(element.style.width).toBe('30px');
+
+  setStyleLayer(element, 'layout', {});
+
+  expect(element.style.width).toBe('');
 });
