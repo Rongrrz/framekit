@@ -40,24 +40,26 @@ export function createSelectionHistory(root: Instance) {
       return true;
     },
 
-    retain(live: ReadonlySet<Instance>): void {
-      const current = visits[currentIndex]!;
-      let survivingEarlierVisits = 0;
+    retain(isLive: (node: Instance) => boolean): void {
+      let retainedVisits = 0;
+      // If the selected node left the tree, return to the initial root visit.
+      let nextIndex = 0;
 
       visits = visits.filter((node, index) => {
-        if (!live.has(node)) {
+        if (!isLive(node)) {
           return false;
         }
 
-        if (index < currentIndex) {
-          survivingEarlierVisits += 1;
+        if (index === currentIndex) {
+          nextIndex = retainedVisits;
         }
+
+        retainedVisits += 1;
 
         return true;
       });
 
-      // If the selected node left the tree, return to the initial root visit.
-      currentIndex = live.has(current) ? survivingEarlierVisits : 0;
+      currentIndex = nextIndex;
     },
 
     clear(): void {

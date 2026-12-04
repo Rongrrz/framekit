@@ -4,6 +4,21 @@ import { inspectInstance, type InstanceSnapshot } from './snapshot.js';
 
 export type HierarchyRow = Readonly<{ node: Instance; level: number; snapshot: InstanceSnapshot }>;
 
+/** Checks an instance against the current ownership tree, independent of the visible rows. */
+export function isInHierarchy(root: Instance, node: Instance): boolean {
+  if (node.isDestroyed()) {
+    return false;
+  }
+
+  for (let ancestor: Instance | undefined = node; ancestor; ancestor = ancestor.Parent) {
+    if (ancestor === root) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /** Search retains ancestor paths and reveals matches even under collapsed nodes. */
 export const projectHierarchy = (
   root: Instance,

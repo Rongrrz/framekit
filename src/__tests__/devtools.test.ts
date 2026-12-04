@@ -150,6 +150,32 @@ it('navigates repeated inspector visits and removes detached entries from histor
   }
 });
 
+it('skips destroyed visits when navigating before the next inspector refresh', () => {
+  const root = createFrame({ Name: 'Root' });
+  const first = createFrame({ Name: 'First' });
+  const removed = createFrame({ Name: 'Removed' });
+  const last = createFrame({ Name: 'Last' });
+  first.Parent = removed.Parent = last.Parent = root;
+  const inspector = createRuntimeInspector(root);
+  inspector.gui.mount(document.body);
+
+  try {
+    inspector.select(first);
+    inspector.select(removed);
+    inspector.select(last);
+    removed.destroy();
+
+    const element = inspector.gui.unsafeElement;
+    element.querySelector<HTMLButtonElement>('[aria-label="Previous inspected instance"]')!.click();
+
+    expect(
+      element.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute('aria-label'),
+    ).toBe('First (Frame)');
+  } finally {
+    root.destroy();
+  }
+});
+
 it('uses the inspected document and removes its styles, picking listeners, and refresh timer', () => {
   vi.useFakeTimers();
 

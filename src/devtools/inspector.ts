@@ -6,7 +6,7 @@ import { udim2, udim2FromOffset } from '#values/udim.js';
 
 import { bindInspectorDetails } from './details-view.js';
 import { bindInspectorHierarchy } from './hierarchy-view.js';
-import { projectHierarchy } from './model.js';
+import { isInHierarchy, projectHierarchy } from './model.js';
 import { bindInspectorPicker } from './picker.js';
 import { createSelectionHistory } from './selection-history.js';
 import { inspectionDocument } from './snapshot.js';
@@ -133,8 +133,14 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
 
   const updateWindow = bindInspectorWindow(panel, header, layout);
 
+  const selectFromView = (node: Instance): void => {
+    if (!trySelect(node)) {
+      refresh();
+    }
+  };
+
   const hierarchyView = bindInspectorHierarchy(tree, {
-    onSelect: (node) => select(node),
+    onSelect: selectFromView,
 
     onToggle: (node, expanded) => {
       if (expanded) {
@@ -147,7 +153,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     },
   });
 
-  const updateDetails = bindInspectorDetails(workspace.details, (node) => select(node));
+  const updateDetails = bindInspectorDetails(workspace.details, selectFromView);
 
   const refresh = (): void => {
     if (gui.isDestroyed()) {
@@ -168,7 +174,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       }
     }
 
-    history.retain(live);
+    history.retain((node) => live.has(node));
 
     const selected = history.selected;
     const projected = projectHierarchy(root, collapsed, search.Text);
@@ -206,26 +212,35 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     }
   };
 
-  const select = (node: Instance): void => {
-    if (node.isDestroyed() || (node !== root && !root.getDescendants().includes(node))) {
-      throw new TypeError('Selection must belong to the inspected hierarchy.');
+  function trySelect(node: Instance): boolean {
+    if (!isInHierarchy(root, node)) {
+      return false;
     }
 
     history.select(node);
     showSelection();
+
+    return true;
+  }
+
+  const select = (node: Instance): void => {
+    if (!trySelect(node)) {
+      throw new TypeError('Selection must belong to the inspected hierarchy.');
+    }
   };
 
-  back.onClick(() => {
-    if (history.move(-1)) {
-      showSelection();
-    }
-  });
+  const navigateHistory = (offset: -1 | 1): void => {
+    history.retain((node) => isInHierarchy(root, node));
 
-  forward.onClick(() => {
-    if (history.move(1)) {
+    if (history.move(offset)) {
       showSelection();
+    } else {
+      refresh();
     }
-  });
+  };
+
+  back.onClick(() => navigateHistory(-1));
+  forward.onClick(() => navigateHistory(1));
 
   expand.onClick(() => {
     collapsed.clear();
@@ -239,7 +254,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
   search.onTextChanged(refresh);
   propertySearch.onTextChanged(refresh);
 
-  const cancelPicking = bindInspectorPicker(root, gui, workspace, (node) => select(node));
+  const cancelPicking = bindInspectorPicker(root, gui, workspace, selectFromView);
 
   const keydown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented) {
