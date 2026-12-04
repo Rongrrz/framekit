@@ -9,6 +9,7 @@ import type { Unsubscribe } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
 
 import { setAccessibility } from './accessibility.js';
+import { canHandleCompositeKey } from './composite-keyboard.js';
 import { watchOwnedValue } from './owned-value.js';
 
 /** One caller-owned tab button and its content panel, identified by application state. */
@@ -25,8 +26,9 @@ export type TabsOptions<Key extends string | number = string | number> = Readonl
 }>;
 
 /**
- * Binds a fixed set of tab buttons inside a tablist to panels outside it. Selection must name
- * a supplied key. Arrows wrap past disabled buttons; Home/End select the first/last enabled tab.
+ * Binds the supplied selection and a fixed set of tab buttons to panels outside the tablist.
+ * Selection must name a supplied key. Arrows wrap past disabled buttons, and Home/End select
+ * the first/last enabled tab.
  * Owns panel visibility and tab semantics until disposed or any supplied node is destroyed.
  */
 export const bindTabs = <Key extends string | number>(
@@ -36,14 +38,15 @@ export const bindTabs = <Key extends string | number>(
 ): Unsubscribe => {
   const orientation = options.orientation ?? 'Horizontal';
   assertAllowedValue(orientation, ['Horizontal', 'Vertical'], 'tabs orientation');
-  const entries = [...items];
+  const selection = options.selection;
+  const entries = items.map(({ key, tab, panel }) => ({ key, tab, panel }));
+  const entriesByKey = new Map(entries.map((item) => [item.key, item]));
   const element = root.unsafeElement;
   const document = element.ownerDocument;
   const nodes = entries.flatMap(({ tab, panel }) => [tab, panel]);
 
   const selectedItem = (): TabItem<Key> => {
-    const selectedKey = options.selection.get();
-    const selected = entries.find(({ key }) => key === selectedKey);
+    const selected = entriesByKey.get(selection.get());
 
     if (!selected) {
       throw new RangeError('Tab selection must name a supplied key.');
@@ -55,7 +58,7 @@ export const bindTabs = <Key extends string | number>(
   if (
     root.isDestroyed() ||
     entries.length === 0 ||
-    new Set(entries.map(({ key }) => key)).size !== entries.length ||
+    entriesByKey.size !== entries.length ||
     new Set(nodes).size !== nodes.length ||
     nodes.some(
       (node) =>
@@ -81,22 +84,31 @@ export const bindTabs = <Key extends string | number>(
   selectedItem();
 
   const restoreRoot = preserveAttributes(element, ['role', 'aria-orientation']);
-  const originals = entries.map(({ tab, panel }) => ({
-    visible: panel.Visible,
-    restoreTab: preserveAttributes(tab.unsafeElement, [
+  const restoreItems = entries.map(({ tab, panel }) => {
+    const visible = panel.Visible;
+    const restoreTab = preserveAttributes(tab.unsafeElement, [
       'id',
       'role',
       'tabindex',
       'aria-selected',
       'aria-controls',
-    ]),
-    restorePanel: preserveAttributes(panel.unsafeElement, [
+    ]);
+    const restorePanel = preserveAttributes(panel.unsafeElement, [
       'id',
       'role',
       'tabindex',
       'aria-labelledby',
-    ]),
-  }));
+    ]);
+
+    return () => {
+      restoreTab();
+      restorePanel();
+
+      if (!panel.isDestroyed()) {
+        panel.Visible = visible;
+      }
+    };
+  });
   let disposed = false;
   const stops: Unsubscribe[] = [];
 
@@ -106,15 +118,6 @@ export const bindTabs = <Key extends string | number>(
     }
 
     disposed = true;
-    const restoreItems = entries.map(({ panel }, index) => () => {
-      const original = originals[index]!;
-      original.restoreTab();
-      original.restorePanel();
-
-      if (!panel.isDestroyed()) {
-        panel.Visible = original.visible;
-      }
-    });
 
     runCleanups([...stops, restoreRoot, ...restoreItems], 'Multiple tabs cleanups failed.');
   };
@@ -144,7 +147,7 @@ export const bindTabs = <Key extends string | number>(
       panel.Visible = panel === selected.panel;
 
       // Property observers can change selection or destroy the binding synchronously.
-      if (disposed || options.selection.get() !== selected.key) {
+      if (disposed || entriesByKey.get(selection.get()) !== selected) {
         return;
       }
     }
@@ -167,6 +170,45 @@ export const bindTabs = <Key extends string | number>(
     }
   };
 
+  const handleTabKey = (event: KeyboardEvent, tab: ButtonElement): void => {
+    if (!canHandleCompositeKey(event) || tab.Disabled || event.target !== tab.unsafeElement) {
+      return;
+    }
+
+    const enabled = entries.filter(({ tab }) => !tab.Disabled);
+    const index = enabled.findIndex((item) => item.tab === tab);
+    const forward = orientation === 'Horizontal' ? 'ArrowRight' : 'ArrowDown';
+    const backward = orientation === 'Horizontal' ? 'ArrowLeft' : 'ArrowUp';
+    let next: TabItem<Key> | undefined;
+
+    if (event.key === forward) {
+      next = enabled[(index + 1) % enabled.length];
+    } else if (event.key === backward) {
+      next = enabled[(index - 1 + enabled.length) % enabled.length];
+    } else if (event.key === 'Home') {
+      next = enabled[0];
+    } else if (event.key === 'End') {
+      next = enabled.at(-1);
+    }
+
+    if (!next) {
+      return;
+    }
+
+    event.preventDefault();
+    const active = readFocus();
+    selection.set(next.key);
+
+    if (
+      !disposed &&
+      entriesByKey.get(selection.get()) === next &&
+      !next.tab.Disabled &&
+      !focusWasMoved(active)
+    ) {
+      next.tab.focus();
+    }
+  };
+
   return withCleanupOnError(
     () => {
       element.setAttribute('role', 'tablist');
@@ -185,60 +227,14 @@ export const bindTabs = <Key extends string | number>(
           tab.onPropertyChanged('Disabled', update),
           tab.on('click', (event) => {
             if (!event.defaultPrevented && !tab.Disabled) {
-              options.selection.set(key);
+              selection.set(key);
             }
           }),
-          tab.on('keydown', (event) => {
-            if (
-              event.defaultPrevented ||
-              event.isComposing ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey ||
-              tab.Disabled ||
-              event.target !== tab.unsafeElement
-            ) {
-              return;
-            }
-
-            const enabled = entries.filter(({ tab }) => !tab.Disabled);
-            const index = enabled.findIndex((item) => item.tab === tab);
-            const forward = orientation === 'Horizontal' ? 'ArrowRight' : 'ArrowDown';
-            const backward = orientation === 'Horizontal' ? 'ArrowLeft' : 'ArrowUp';
-            let next: TabItem<Key> | undefined;
-
-            if (event.key === forward) {
-              next = enabled[(index + 1) % enabled.length];
-            } else if (event.key === backward) {
-              next = enabled[(index - 1 + enabled.length) % enabled.length];
-            } else if (event.key === 'Home') {
-              next = enabled[0];
-            } else if (event.key === 'End') {
-              next = enabled.at(-1);
-            } else {
-              return;
-            }
-
-            event.preventDefault();
-
-            if (next) {
-              const active = readFocus();
-              options.selection.set(next.key);
-
-              if (
-                !disposed &&
-                options.selection.get() === next.key &&
-                !next.tab.Disabled &&
-                !focusWasMoved(active)
-              ) {
-                next.tab.focus();
-              }
-            }
-          }),
+          tab.on('keydown', (event) => handleTabKey(event, tab)),
         );
       }
 
-      const unwatch = watchOwnedValue(root, options.selection, update);
+      const unwatch = watchOwnedValue(root, selection, update);
 
       if (disposed) {
         unwatch();

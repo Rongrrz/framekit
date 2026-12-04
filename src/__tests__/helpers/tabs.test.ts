@@ -61,6 +61,45 @@ it('wraps arrows past disabled tabs and only handles the configured axis', () =>
   expect(items[0]!.tab.unsafeElement.tabIndex).toBe(0);
 });
 
+it('keeps the tabs, panels, and selection source supplied at bind time', () => {
+  const { root, items, selection } = createTabs();
+  const options = { selection };
+  const second = items[1]!;
+  const original = { ...second };
+  original.panel.Visible = false;
+  const dispose = bindTabs(root, items, options);
+
+  const replacementSource = createObservableValue('third');
+  options.selection = replacementSource;
+  second.key = 'replacement';
+  second.tab = own(createTextButton());
+  second.panel = own(createFrame({ Visible: false }));
+  original.tab.unsafeElement.click();
+
+  expect(selection.get()).toBe('second');
+  expect(replacementSource.get()).toBe('third');
+  expect(original.panel.Visible).toBe(true);
+  expect(second.panel.Visible).toBe(false);
+
+  dispose();
+  expect(original.tab.unsafeElement.hasAttribute('role')).toBe(false);
+  expect(original.panel.Visible).toBe(false);
+});
+
+it('selects number keys consistently when a key is NaN', () => {
+  const { root, items } = createTabs();
+  const first = { ...items[0]!, key: 1 };
+  const second = { ...items[1]!, key: NaN };
+  const selection = createObservableValue(1);
+  bindTabs(root, [first, second], { selection });
+
+  second.tab.unsafeElement.click();
+
+  expect(selection.get()).toBeNaN();
+  expect(first.panel.Visible).toBe(false);
+  expect(second.panel.Visible).toBe(true);
+});
+
 it('restores attributes and original visibility and releases the whole binding on part destruction', () => {
   const { root, items, selection } = createTabs();
   const first = items[0]!;
