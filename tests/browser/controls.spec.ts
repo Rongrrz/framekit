@@ -230,12 +230,13 @@ for (const kind of ['tree', 'menu'] as const) {
       } = window.framekit;
 
       const gui = createScreenGui();
-      const control = createFrame({ Size: udim2FromOffset(200, 96) });
+      const labels = ['Apple', 'Apricot', 'Banana', '🌿 Almond', '🌿 Anise', 'Éclair'];
+      const control = createFrame({ Size: udim2FromOffset(200, labels.length * 32) });
       control.unsafeElement.dataset.testid = 'typeahead-control';
       control.Parent = gui;
       createUIListLayout().Parent = control;
 
-      const rows = ['Apple', 'Apricot', 'Banana'].map((Text) => {
+      const rows = labels.map((Text) => {
         const row = createTextButton({ Text, Size: udim2FromOffset(200, 32) });
         row.Parent = control;
 
@@ -284,6 +285,19 @@ for (const kind of ['tree', 'menu'] as const) {
     await expect(apple).toBeFocused();
     await page.keyboard.press('a');
     await expect(apricot).toBeFocused();
+
+    const typeCharacter = (key: string) =>
+      control.locator(':focus').dispatchEvent('keydown', { key, bubbles: true, cancelable: true });
+
+    await page.clock.fastForward(701);
+    await typeCharacter('🌿');
+    await expect(control.getByRole(role, { name: '🌿 Almond', exact: true })).toBeFocused();
+    await typeCharacter('🌿');
+    await expect(control.getByRole(role, { name: '🌿 Anise', exact: true })).toBeFocused();
+
+    await page.clock.fastForward(701);
+    await typeCharacter('e\u0301');
+    await expect(control.getByRole(role, { name: 'Éclair', exact: true })).toBeFocused();
   });
 }
 

@@ -23,23 +23,32 @@ export const canHandleCompositeKey = (event: KeyboardEvent): boolean =>
 export const createTypeahead = <Item>(
   labelFor: (item: Item) => string,
 ): ((items: readonly Item[], current: number, event: KeyboardEvent) => number | undefined) => {
-  let prefix = '';
+  const typedKeys: string[] = [];
   let lastTime = 0;
 
   return (items, current, event) => {
-    if (event.key.length !== 1) {
-      return undefined;
+    const [character, ...remaining] = event.key.normalize();
+
+    if (!character || remaining.length > 0) {
+      return;
     }
 
     const now = performance.now();
-    prefix = (now - lastTime > 700 ? '' : prefix) + event.key.toLocaleLowerCase();
+
+    if (now - lastTime > 700) {
+      typedKeys.length = 0;
+    }
+
+    const key = character.toLocaleLowerCase().normalize();
+    typedKeys.push(key);
     lastTime = now;
 
-    const query = [...prefix].every((letter) => letter === prefix[0]) ? prefix[0]! : prefix;
+    const repeating = typedKeys.every((typedKey) => typedKey === key);
+    const query = repeating ? key : typedKeys.join('').normalize();
     const matches = (item: Item): boolean =>
-      labelFor(item).trim().toLocaleLowerCase().startsWith(query);
+      labelFor(item).trim().toLocaleLowerCase().normalize().startsWith(query);
 
-    if (query.length > 1 && current >= 0 && current < items.length && matches(items[current]!)) {
+    if (!repeating && current >= 0 && current < items.length && matches(items[current]!)) {
       return current;
     }
 
