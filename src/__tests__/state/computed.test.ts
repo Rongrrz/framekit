@@ -146,24 +146,83 @@ describe('computed values', () => {
     unsubscribe();
   });
 
-  it('releases new dependency subscriptions if initial derivation throws', () => {
-    const value = createObservableValue(2);
+  it('keeps the original computed listener active after a listener added during setup leaves', () => {
+    const value = createObservableValue(1);
+    const nestedListener = vi.fn();
+    let stopNested: (() => void) | undefined;
+    let addNestedListener = true;
+
+    const dependency = {
+      get: value.get,
+      onChange: (listener: (next: number) => void) => {
+        if (addNestedListener) {
+          addNestedListener = false;
+          stopNested = doubled.onChange(nestedListener);
+        }
+
+        return value.onChange(listener);
+      },
+    };
+    const doubled = createComputedValue([dependency], () => value.get() * 2);
+    const listener = vi.fn();
+    const stop = doubled.onChange(listener);
+
+    value.set(2);
+    stopNested?.();
+    value.set(3);
+    stop();
+    value.set(4);
+
+    expect(nestedListener.mock.calls).toEqual([[4]]);
+    expect(listener.mock.calls).toEqual([[4], [6]]);
+  });
+
+  it('releases dependency subscriptions and listeners after a failed initial derivation', () => {
+    const value = createObservableValue(1);
+    const nestedListener = vi.fn();
+    const release = vi.fn();
     const failure = new Error('Initial derivation failed.');
-    const unsubscribe = vi.fn();
-    const dependency = { get: value.get, onChange: () => unsubscribe };
+    let stopNested: (() => void) | undefined;
+    let addNestedListener = true;
+
+    const dependency = {
+      get: value.get,
+      onChange: (listener: (next: number) => void) => {
+        if (addNestedListener) {
+          addNestedListener = false;
+          stopNested = doubled.onChange(nestedListener);
+        }
+
+        const stop = value.onChange(listener);
+
+        return () => {
+          stop();
+          release();
+        };
+      },
+    };
     const derive = vi
-      .fn(() => value.get() * 10)
+      .fn(() => value.get() * 2)
       .mockImplementationOnce(() => {
         throw failure;
       });
-    const derived = createComputedValue([dependency], derive);
+    const doubled = createComputedValue([dependency], derive);
+    const failedListener = vi.fn();
 
-    expect(() => derived.onChange(() => undefined)).toThrow(failure);
-    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(() => doubled.onChange(failedListener)).toThrow(failure);
+    expect(release).toHaveBeenCalledOnce();
+    expect(stopNested).toBeTypeOf('function');
 
-    const stop = derived.onChange(() => undefined);
-    expect(derived.get()).toBe(20);
+    const listener = vi.fn();
+    const stop = doubled.onChange(listener);
+    value.set(2);
+    stopNested?.();
+    value.set(3);
     stop();
+
+    expect(failedListener).not.toHaveBeenCalled();
+    expect(nestedListener).not.toHaveBeenCalled();
+    expect(listener.mock.calls).toEqual([[4], [6]]);
   });
 
   it('supports computed values as dependencies', () => {

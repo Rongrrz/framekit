@@ -7,9 +7,8 @@ import type { ReadonlyObservableValue } from './value.js';
 export type ComputedValue<T> = ReadonlyObservableValue<T>;
 
 type Observation<T> = {
-  value: T;
-  listenerCount: number;
-  stop: Unsubscribe;
+  cache?: { value: T };
+  sourceCleanups: Unsubscribe[];
 };
 
 /**
@@ -24,68 +23,73 @@ export function createComputedValue<T>(
   const changedSignal = createValueChangeSignal<T>();
   let observation: Observation<T> | undefined;
 
-  const startObservingSources = (): Observation<T> => {
-    let started: Observation<T> | undefined;
-    const unsubscribes: Unsubscribe[] = [];
-    const stop = (): void =>
-      runCleanups(unsubscribes, 'Multiple computed dependencies failed to unsubscribe.');
+  function stopObservingSources(current: Observation<T>): void {
+    observation = undefined;
+    changedSignal.clear();
 
-    const recompute = (): void => {
-      // Sources can deliver from an earlier emission after this observation has ended.
-      if (!started || observation !== started) {
+    runCleanups(
+      current.sourceCleanups.splice(0),
+      'Multiple computed dependencies failed to unsubscribe.',
+    );
+  }
+
+  function startObservingSources(current: Observation<T>): void {
+    function recompute(): void {
+      const cache = current.cache;
+
+      // Setup can still be in progress, or a source can deliver after cleanup.
+      if (!cache || observation !== current) {
         return;
       }
 
       const next = derive();
 
-      if (observation !== started || Object.is(started.value, next)) {
+      if (observation !== current || Object.is(cache.value, next)) {
         return;
       }
 
-      started.value = next;
+      cache.value = next;
       changedSignal.publish(next);
-    };
+    }
 
-    return withCleanupOnError(
+    withCleanupOnError(
       () => {
         for (const source of sources) {
-          unsubscribes.push(source.onChange(recompute));
+          current.sourceCleanups.push(source.onChange(recompute));
         }
 
-        started = { value: derive(), listenerCount: 0, stop };
-
-        return started;
+        current.cache = { value: derive() };
       },
-      stop,
+      () => stopObservingSources(current),
       'Computed subscription and cleanup failed.',
     );
-  };
+  }
 
-  const onChange = (listener: (value: T) => void): Unsubscribe => {
-    const current = (observation ??= startObservingSources());
+  function onChange(listener: (value: T) => void): Unsubscribe {
+    const current = observation ?? { sourceCleanups: [] };
     const unsubscribeSignal = changedSignal.subscribe(listener);
-    current.listenerCount += 1;
 
-    let subscribed = true;
+    if (!observation) {
+      // Dependencies can register additional observers while they connect.
+      observation = current;
+      startObservingSources(current);
+    }
 
     return () => {
-      if (!subscribed) {
-        return;
-      }
-
-      subscribed = false;
       unsubscribeSignal();
-      current.listenerCount -= 1;
 
-      if (current.listenerCount === 0) {
-        observation = undefined;
-        current.stop();
+      if (observation === current && !changedSignal.hasSubscribers()) {
+        stopObservingSources(current);
       }
     };
-  };
+  }
 
   return Object.freeze({
-    get: () => (observation ? observation.value : derive()),
+    get: () => {
+      const cache = observation?.cache;
+
+      return cache ? cache.value : derive();
+    },
     onChange,
   });
 }

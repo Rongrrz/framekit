@@ -31,11 +31,17 @@ export function createSignalEmitter<Arguments extends unknown[] = []>(): SignalE
 /** Publishes value changes in write order, including writes from inside a listener. */
 export function createValueChangeSignal<Value>(): Signal<[Value]> & {
   publish(value: Value): void;
+  hasSubscribers(): boolean;
+  clear(): void;
 } {
-  const { subscribe, snapshot } = createSignalSubscriptions<[Value]>();
+  const { subscribe, snapshot, hasSubscribers, clear } = createSignalSubscriptions<[Value]>();
   let pending: { value: Value; listeners: readonly Listener<[Value]>[] }[] | undefined;
 
   function publish(value: Value): void {
+    if (!hasSubscribers()) {
+      return;
+    }
+
     // Capture subscriptions when the value changes, even when its delivery is deferred.
     const change = { value, listeners: snapshot() };
 
@@ -61,7 +67,7 @@ export function createValueChangeSignal<Value>(): Signal<[Value]> & {
     }
   }
 
-  return { subscribe, publish };
+  return { subscribe, publish, hasSubscribers, clear };
 }
 
 type Listener<Arguments extends unknown[]> = (...args: Arguments) => void;
@@ -79,6 +85,7 @@ function createSignalSubscriptions<Arguments extends unknown[]>() {
       };
     },
     snapshot: () => Array.from(subscriptions, ({ listener }) => listener),
+    hasSubscribers: () => subscriptions.size > 0,
     clear: () => subscriptions.clear(),
   };
 }
