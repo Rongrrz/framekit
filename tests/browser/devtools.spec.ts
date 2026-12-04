@@ -118,6 +118,45 @@ test('picks elements without activating app commands and releases picking when c
   await expect(page).toHaveURL(/#\/guide$/);
 });
 
+test('picks the specific control inside an open shadow root without activating it', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openFrameKit(page);
+  await page.evaluate(() => {
+    const { createScreenGui, createTextButton, udim2FromOffset } = window.framekit;
+    const host = document.body.appendChild(document.createElement('div'));
+    const shadow = host.attachShadow({ mode: 'open' });
+    const mount = shadow.appendChild(document.createElement('div'));
+    const app = createScreenGui({ Name: 'Shadow app' });
+    const button = createTextButton({
+      Name: 'Shadow action',
+      Text: 'Inspect me',
+      Position: udim2FromOffset(24, 24),
+      Size: udim2FromOffset(136, 42),
+    });
+
+    button.onClick(() => {
+      button.Text = 'Activated';
+    });
+    button.Parent = app;
+    app.mount(mount);
+    window.framekitDevtools.createRuntimeInspector(app).gui.mount(document.body);
+  });
+
+  const inspector = inspectorFor(page);
+  const pick = inspector.getByRole('button', { name: 'Pick an element' });
+  const button = page.getByRole('button', { name: 'Inspect me', exact: true });
+  await pick.click();
+  await button.click();
+
+  await expect(pick).toHaveAttribute('aria-pressed', 'false');
+  await expect(
+    inspector.getByRole('treeitem', { name: 'Shadow action (TextButton)', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await expect(button).toHaveText('Inspect me');
+});
+
 test('resizes with keyboard and pointer, and uses navigable tabs on a compact screen', async ({
   page,
 }, info) => {

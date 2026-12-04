@@ -1,4 +1,5 @@
 import type { ScreenGui } from '#elements/screen-gui.js';
+import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 import { isGuiNode } from '#internal/runtime/node/registry.js';
 import { udim2FromOffset } from '#values/udim.js';
@@ -15,7 +16,6 @@ export const bindInspectorPicker = (
 ): (() => boolean) => {
   const { pick, footer, highlight, highlightLabel } = workspace;
   const document = gui.unsafeElement.ownerDocument;
-  const window = document.defaultView!;
   let picking = false;
 
   const stopPicking = (): void => {
@@ -40,24 +40,35 @@ export const bindInspectorPicker = (
     footer.Text = 'Click an element in your app to inspect it · Esc cancels';
   });
 
-  const pickTarget = (target: EventTarget | null): Instance | undefined => {
-    if (!(target instanceof window.Element) || gui.unsafeElement.contains(target)) {
+  const pickTarget = (event: Event): GuiElement | undefined => {
+    const path = event.composedPath();
+
+    if (path.includes(gui.unsafeElement)) {
       return;
     }
 
-    const elements = new Map(
-      [root, ...root.getDescendants()].filter(isGuiNode).map((node) => [node.unsafeElement, node]),
-    );
+    const positions = new Map(path.map((target, index) => [target, index] as const));
+    let closest: GuiElement | undefined;
+    let closestIndex = path.length;
 
-    for (let element: Element | null = target; element; element = element.parentElement) {
-      const node = elements.get(element as HTMLElement);
+    for (const node of [root, ...root.getDescendants()]) {
+      if (!isGuiNode(node)) {
+        continue;
+      }
 
-      if (node) {
+      const index = positions.get(node.unsafeElement);
+
+      if (index === 0) {
         return node;
+      }
+
+      if (index !== undefined && index < closestIndex) {
+        closest = node;
+        closestIndex = index;
       }
     }
 
-    return undefined;
+    return closest;
   };
 
   const movePicker = (event: PointerEvent): void => {
@@ -65,9 +76,9 @@ export const bindInspectorPicker = (
       return;
     }
 
-    const node = pickTarget(event.target);
+    const node = pickTarget(event);
 
-    if (!node || !isGuiNode(node)) {
+    if (!node) {
       highlight.Visible = false;
 
       return;
@@ -84,7 +95,7 @@ export const bindInspectorPicker = (
   };
 
   const blockPickerPointer = (event: PointerEvent): void => {
-    if (picking && pickTarget(event.target)) {
+    if (picking && pickTarget(event)) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -95,7 +106,7 @@ export const bindInspectorPicker = (
       return;
     }
 
-    const node = pickTarget(event.target);
+    const node = pickTarget(event);
 
     if (!node) {
       return;
