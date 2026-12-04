@@ -61,7 +61,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
 
   const collapsed = new Set(
     projectHierarchy(root, new Set(), '')
-      .filter((row) => row.level >= 3 && row.snapshot.children.length > 0)
+      .rows.filter((row) => row.level >= 3 && row.hasChildren)
       .map((row) => row.node),
   );
 
@@ -166,7 +166,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       return;
     }
 
-    const live = new Set([root, ...root.getDescendants()]);
+    const { rows, live } = projectHierarchy(root, collapsed, search.Text);
 
     for (const node of collapsed) {
       if (!live.has(node)) {
@@ -177,10 +177,9 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     history.retain((node) => live.has(node));
 
     const selected = history.selected;
-    const projected = projectHierarchy(root, collapsed, search.Text);
-    hierarchyView.render(projected, selected, collapsed, search.Text);
-    treeEmpty.Visible = projected.length === 0;
-    treeCount.Text = `${projected.length} shown · ${live.size} instances`;
+    hierarchyView.render(rows, selected, collapsed, search.Text);
+    treeEmpty.Visible = rows.length === 0;
+    treeCount.Text = `${rows.length} shown · ${live.size} instances`;
     expand.Disabled = collapse.Disabled = Boolean(search.Text.trim());
     back.Disabled = !history.canGoBack;
     forward.Disabled = !history.canGoForward;
@@ -197,7 +196,7 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
 
     if (
       search.Text.trim() &&
-      !projectHierarchy(root, collapsed, search.Text).some((row) => row.node === selected)
+      !projectHierarchy(root, collapsed, search.Text).rows.some((row) => row.node === selected)
     ) {
       search.Text = '';
     }

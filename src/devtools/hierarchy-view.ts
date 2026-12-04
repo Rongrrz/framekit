@@ -114,27 +114,24 @@ export const bindInspectorHierarchy = (
       const view = rows.get(row.node)!;
       const inset = 4 + (row.level - 1) * 14;
       frame.BackgroundTransparency = row.selected ? 0 : 1;
-      frame.unsafeElement.setAttribute(
-        'aria-label',
-        `${row.node.Name} (${row.snapshot.className})`,
-      );
+      frame.unsafeElement.setAttribute('aria-label', `${row.name} (${row.className})`);
 
       view.toggle.setProperties({
         Text: row.searching || !row.collapsed ? '⌄' : '›',
-        Visible: row.snapshot.children.length > 0,
+        Visible: row.hasChildren,
         Disabled: row.searching,
         Position: udim2FromOffset(inset, 2),
-        AccessibleLabel: `${row.collapsed ? 'Expand' : 'Collapse'} ${row.node.Name}`,
+        AccessibleLabel: `${row.collapsed ? 'Expand' : 'Collapse'} ${row.name}`,
       });
 
       view.name.setProperties({
-        Text: row.node.Name,
+        Text: row.name,
         Position: udim2FromOffset(inset + 24, 0),
         Size: udim2(1, -inset - 106, 1, 0),
         FontWeight: row.selected ? 650 : 450,
       });
-      view.name.unsafeElement.title = row.node.Name;
-      view.badge.Text = row.snapshot.className.replace(/^UI/, '');
+      view.name.unsafeElement.title = row.name;
+      view.badge.Text = row.className.replace(/^UI/, '');
     },
   });
 
@@ -172,9 +169,9 @@ export const bindInspectorHierarchy = (
         items.map((row) => ({
           node: rows.get(row.node)!.frame,
           level: row.level,
-          label: row.node.Name,
+          label: row.name,
           selected: row.selected,
-          ...(row.snapshot.children.length ? { expanded: row.searching || !row.collapsed } : {}),
+          ...(row.hasChildren ? { expanded: row.searching || !row.collapsed } : {}),
         })),
       );
     },

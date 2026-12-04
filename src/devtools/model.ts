@@ -1,8 +1,18 @@
 import type { Instance } from '#internal/runtime/node/instance.js';
+import { getChildren, getNodeState } from '#internal/runtime/node/registry.js';
 
-import { inspectInstance, type InstanceSnapshot } from './snapshot.js';
+export type HierarchyRow = Readonly<{
+  node: Instance;
+  level: number;
+  name: string;
+  className: string;
+  hasChildren: boolean;
+}>;
 
-export type HierarchyRow = Readonly<{ node: Instance; level: number; snapshot: InstanceSnapshot }>;
+type HierarchyProjection = Readonly<{
+  rows: readonly HierarchyRow[];
+  live: ReadonlySet<Instance>;
+}>;
 
 /** Checks an instance against the current ownership tree, independent of the visible rows. */
 export function isInHierarchy(root: Instance, node: Instance): boolean {
@@ -19,29 +29,37 @@ export function isInHierarchy(root: Instance, node: Instance): boolean {
   return false;
 }
 
-/** Search retains ancestor paths and reveals matches even under collapsed nodes. */
+/** Collects the full live tree and the rows visible under the current collapse and search state. */
 export const projectHierarchy = (
   root: Instance,
   collapsed: ReadonlySet<Instance>,
   query: string,
-): readonly HierarchyRow[] => {
+): HierarchyProjection => {
   const term = query.trim().toLowerCase();
   const rows: HierarchyRow[] = [];
-  const included = new Set<Instance>();
-  const pending = [{ node: root, level: 1 }];
+  const live = new Set<Instance>();
+  const matchedPaths = term ? new Set<Instance>() : undefined;
+  const pending = [{ node: root, level: 1, visible: true }];
 
   while (pending.length > 0) {
-    const { node, level } = pending.pop()!;
-    const snapshot = inspectInstance(node);
-    rows.push({ node, level, snapshot });
+    const { node, level, visible } = pending.pop()!;
+    const state = getNodeState(node);
+    const children = getChildren(state);
+    const { className, properties } = state;
+    const name = properties.Name;
+    live.add(node);
 
-    if (term && `${node.Name} ${snapshot.className}`.toLowerCase().includes(term)) {
+    if (visible) {
+      rows.push({ node, level, name, className, hasChildren: children.length > 0 });
+    }
+
+    if (matchedPaths && `${name} ${className}`.toLowerCase().includes(term)) {
       for (let ancestor: Instance | undefined = node; ancestor; ancestor = ancestor.Parent) {
-        if (included.has(ancestor)) {
+        if (matchedPaths.has(ancestor)) {
           break;
         }
 
-        included.add(ancestor);
+        matchedPaths.add(ancestor);
 
         if (ancestor === root) {
           break;
@@ -49,16 +67,14 @@ export const projectHierarchy = (
       }
     }
 
-    if (!term && collapsed.has(node)) {
-      continue;
-    }
+    const showChildren = visible && (matchedPaths !== undefined || !collapsed.has(node));
 
-    for (let index = snapshot.children.length - 1; index >= 0; index -= 1) {
-      pending.push({ node: snapshot.children[index]!, level: level + 1 });
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      pending.push({ node: children[index]!, level: level + 1, visible: showChildren });
     }
   }
 
-  return term ? rows.filter((row) => included.has(row.node)) : rows;
+  return { rows: matchedPaths ? rows.filter((row) => matchedPaths.has(row.node)) : rows, live };
 };
 
 export const propertyGroup = (name: string): string => {

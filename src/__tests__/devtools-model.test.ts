@@ -15,15 +15,17 @@ it('reveals matching descendants with their ancestor paths without changing coll
   unrelated.Parent = root;
 
   const collapsed = new Set([root, panel]);
-  expect(projectHierarchy(root, collapsed, '').map((row) => row.node)).toEqual([root]);
+  const projection = projectHierarchy(root, collapsed, '');
+  expect(projection.rows.map((row) => row.node)).toEqual([root]);
+  expect(projection.live).toEqual(new Set([root, panel, button, unrelated]));
 
   const search = projectHierarchy(root, collapsed, 'textbutton');
-  expect(search.map((row) => [row.node, row.level])).toEqual([
+  expect(search.rows.map((row) => [row.node, row.level])).toEqual([
     [root, 1],
     [panel, 2],
     [button, 3],
   ]);
-  expect(projectHierarchy(root, collapsed, 'missing')).toEqual([]);
+  expect(projectHierarchy(root, collapsed, 'missing').rows).toEqual([]);
   expect(collapsed).toEqual(new Set([root, panel]));
   root.destroy();
 });
