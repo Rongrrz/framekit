@@ -524,6 +524,115 @@ test('reparents children between independent detached trees', async ({ page }) =
   expect(result).toEqual({ parentChanged: true, domMoved: true, previousParentEmpty: true });
 });
 
+for (const scenario of [
+  { event: 'focus', operation: 'move' },
+  { event: 'blur', operation: 'move' },
+  { event: 'blur', operation: 'detach' },
+] as const) {
+  test(`keeps the latest parent when a ${scenario.event} callback reparents a field during a ${scenario.operation}`, async ({
+    page,
+  }) => {
+    const result = await page.evaluate(({ event, operation }) => {
+      const { createScreenGui, createFrame, createTextInput, createUIListLayout } = window.framekit;
+      const gui = createScreenGui();
+      const first = createFrame();
+      const second = createFrame();
+      const third = createFrame();
+
+      for (const parent of [first, second, third]) {
+        parent.Parent = gui;
+        createUIListLayout().Parent = parent;
+      }
+
+      Object.defineProperty(second.unsafeElement, 'moveBefore', { value: undefined });
+      const field = createTextInput({ Text: 'Keep me focused' });
+      field.Parent = first;
+      gui.mount('#root');
+      field.focus();
+      field.on(event, () => (field.Parent = third), { once: true });
+
+      field.Parent = operation === 'move' ? second : undefined;
+
+      return {
+        parent: field.Parent === third,
+        domParent: field.unsafeElement.parentElement === third.unsafeElement,
+        keptMoveFocus: operation === 'detach' || document.activeElement === field.unsafeElement,
+        position: field.unsafeElement.style.position,
+        secondIsEmpty: second.unsafeElement.children.length === 0,
+      };
+    }, scenario);
+
+    expect(result).toEqual({
+      parent: true,
+      domParent: true,
+      keptMoveFocus: true,
+      position: 'relative',
+      secondIsEmpty: true,
+    });
+  });
+}
+
+test('reordering leaves a sibling destroyed by a focus callback detached', async ({ page }) => {
+  const labels = await page.evaluate(() => {
+    const { createScreenGui, createFrame, createTextInput } = window.framekit;
+    const gui = createScreenGui();
+    const parent = createFrame();
+    parent.Parent = gui;
+    Object.defineProperty(parent.unsafeElement, 'moveBefore', { value: undefined });
+    const [first, removed, last] = ['First', 'Removed', 'Last'].map((AccessibleLabel) => {
+      const child = createTextInput({ AccessibleLabel });
+      child.Parent = parent;
+
+      return child;
+    });
+    gui.mount('#root');
+    first!.focus();
+    first!.on('focus', () => removed!.destroy(), { once: true });
+
+    parent.reorderChildren([last!, removed!, first!]);
+
+    return {
+      logical: parent.getChildren().map((child) => (child === last ? 'Last' : 'First')),
+      dom: Array.from(parent.unsafeElement.children, (child) => child.getAttribute('aria-label')),
+    };
+  });
+
+  expect(labels).toEqual({ logical: ['Last', 'First'], dom: ['Last', 'First'] });
+});
+
+test('preserves focus and selection updates made by callbacks during fallback moves', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { createScreenGui, createFrame, createTextInput } = window.framekit;
+    const gui = createScreenGui();
+    const before = createFrame();
+    const after = createFrame();
+    before.Parent = gui;
+    after.Parent = gui;
+    Object.defineProperty(after.unsafeElement, 'moveBefore', { value: undefined });
+    Object.defineProperty(before.unsafeElement, 'moveBefore', { value: undefined });
+    const field = createTextInput({ Text: 'Persistent selection' });
+    field.Parent = before;
+    const outside = createTextInput();
+    outside.Parent = gui;
+    gui.mount('#root');
+
+    field.focus();
+    field.unsafeElement.setSelectionRange(1, 2);
+    field.on('focus', () => field.unsafeElement.setSelectionRange(5, 8), { once: true });
+    field.Parent = after;
+    const selection = [field.unsafeElement.selectionStart, field.unsafeElement.selectionEnd];
+
+    field.on('blur', () => outside.focus(), { once: true });
+    field.Parent = before;
+
+    return { selection, outsideFocused: document.activeElement === outside.unsafeElement };
+  });
+
+  expect(result).toEqual({ selection: [5, 8], outsideFocused: true });
+});
+
 test('layout sorting aligns visual order with native tab order', async ({ page }) => {
   await page.evaluate(() => {
     const { createScreenGui, createFrame, createTextButton, createUIListLayout } = window.framekit;

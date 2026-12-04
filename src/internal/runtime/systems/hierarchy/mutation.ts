@@ -1,3 +1,5 @@
+import { removeElement } from '#internal/dom/placement.js';
+
 import type { Instance } from '../../node/instance.js';
 import { getModifierTarget, type Modifier } from '../../node/modifier-types.js';
 import {
@@ -106,27 +108,35 @@ const append = (parent: Instance, child: Instance): void => {
     unlinkNodeFromParent(child, childState);
 
     const insertionIndex = linkNodeToParent(parent, parentState, child, childState);
-    placeChildElement(parent, parentState, child, insertionIndex);
 
     if (previousParent) {
       rendering.renderRemovedChild(previousParent, child);
     }
 
-    rendering.renderInsertedChild(parent, child);
-  } catch (error) {
     if (childState.parent === parent) {
-      unlinkNodeFromParent(child, childState);
+      rendering.renderInsertedChild(parent, child, insertionIndex);
     }
+  } catch (error) {
+    if (childState.parent !== parent) {
+      throw error;
+    }
+
+    unlinkNodeFromParent(child, childState);
 
     if (
       isGuiNode(child) &&
       isGuiNode(parent) &&
       child.unsafeElement.parentElement === parent.unsafeElement
     ) {
-      child.unsafeElement.remove();
+      removeElement(child.unsafeElement, () => !childState.parent && !childState.destroyed);
     }
 
-    if (previousParent && childState.parent !== previousParent) {
+    if (
+      previousParent &&
+      !childState.parent &&
+      !childState.destroyed &&
+      !getNodeState(previousParent).destroyed
+    ) {
       const previousParentState = getNodeState(previousParent);
 
       const restoredIndex = linkNodeToParent(
@@ -167,25 +177,25 @@ const detach = (node: Instance): void => {
 
   try {
     unlinkNodeFromParent(node, state);
+    rendering.renderRemovedChild(previousParent, node);
 
     if (isGuiNode(node)) {
-      node.unsafeElement.remove();
+      removeElement(node.unsafeElement, () => !state.parent && !state.destroyed);
     }
-
-    rendering.renderRemovedChild(previousParent, node);
   } catch (error) {
-    if (state.parent !== previousParent) {
-      const restoredIndex = linkNodeToParent(
-        previousParent,
-        previousParentState,
-        node,
-        state,
-        previousIndex,
-      );
-
-      placeChildElement(previousParent, previousParentState, node, restoredIndex);
+    if (state.destroyed || state.parent) {
+      throw error;
     }
 
+    const restoredIndex = linkNodeToParent(
+      previousParent,
+      previousParentState,
+      node,
+      state,
+      previousIndex,
+    );
+
+    placeChildElement(previousParent, previousParentState, node, restoredIndex);
     restoreRendering(
       previousParent,
       undefined,
