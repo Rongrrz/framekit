@@ -41,7 +41,13 @@ export type ResponsiveLayoutOptions =
 
 type ViewportLayout = 'mobile' | 'desktop';
 
-/** Applies a viewport or container layout now and whenever its active breakpoint changes. */
+type BoundBreakpoint = Readonly<{
+  breakpoint: ResponsiveLayoutBreakpoint;
+  maxWidth: number;
+  apply: ResponsiveLayoutBreakpoint['apply'];
+}>;
+
+/** Captures the configured layouts and applies them as their breakpoints become active. */
 export function bindResponsiveLayout(
   owner: GuiElement,
   options: ResponsiveLayoutOptions,
@@ -59,13 +65,14 @@ function bindViewportLayout(
   owner: GuiElement,
   options: ViewportResponsiveLayoutOptions,
 ): Unsubscribe {
-  assertNonNegativeFinite(options.breakpoint, 'Breakpoint');
+  const { breakpoint, mobile, desktop } = options;
+  assertNonNegativeFinite(breakpoint, 'Breakpoint');
 
-  if (typeof options.mobile !== 'function') {
+  if (typeof mobile !== 'function') {
     throw new TypeError('Mobile layout must be a function.');
   }
 
-  if (typeof options.desktop !== 'function') {
+  if (typeof desktop !== 'function') {
     throw new TypeError('Desktop layout must be a function.');
   }
 
@@ -77,17 +84,19 @@ function bindViewportLayout(
 
   const listenerController = createRealmAbortController(owner.unsafeElement);
   const { signal } = listenerController;
+  const layouts = { mobile, desktop };
   let currentLayout: ViewportLayout | undefined;
+
   const applyLayout = serializeLatestUpdate((next: ViewportLayout) => {
     if (signal.aborted || owner.isDestroyed() || next === currentLayout) {
       return;
     }
 
     currentLayout = next;
-    options[next]();
+    Reflect.apply(layouts[next], options, []);
   }, 'Multiple viewport layouts failed to apply.');
   const updateLayout = (): void =>
-    applyLayout(ownerWindow.innerWidth < options.breakpoint ? 'mobile' : 'desktop');
+    applyLayout(ownerWindow.innerWidth < breakpoint ? 'mobile' : 'desktop');
   const unregisterDestroy = owner.onDestroy(dispose);
 
   function dispose(): void {
@@ -121,69 +130,71 @@ function bindContainerLayout(
     throw new TypeError('Responsive layout owner and container must belong to the same document.');
   }
 
-  const breakpoints = options.breakpoints;
-  validateBreakpoints(breakpoints);
-
+  const breakpoints = prepareBreakpoints(options.breakpoints);
   let currentBreakpoint: ResponsiveLayoutBreakpoint | undefined;
 
   return observeSize(
     owner,
     (size) => {
-      const next = breakpoints.find(
-        ({ maxWidth }) => maxWidth === undefined || size.X <= maxWidth,
-      )!;
+      const next = breakpoints.find(({ maxWidth }) => size.X <= maxWidth)!;
 
-      if (next === currentBreakpoint) {
+      if (next.breakpoint === currentBreakpoint) {
         return;
       }
 
       const previousBreakpoint = currentBreakpoint;
-      currentBreakpoint = next;
-      next.apply({
-        width: size.X,
-        height: size.Y,
-        breakpoint: next,
-        previousBreakpoint,
-      });
+      currentBreakpoint = next.breakpoint;
+
+      Reflect.apply(next.apply, next.breakpoint, [
+        { width: size.X, height: size.Y, breakpoint: next.breakpoint, previousBreakpoint },
+      ]);
     },
     observed,
   );
 }
 
-function validateBreakpoints(
+function prepareBreakpoints(
   breakpoints: readonly [ResponsiveLayoutBreakpoint, ...ResponsiveLayoutBreakpoint[]],
-): void {
+): readonly BoundBreakpoint[] {
   if (!Array.isArray(breakpoints) || breakpoints.length === 0) {
     throw new TypeError('Responsive layout breakpoints must be a non-empty array.');
   }
 
-  for (const breakpoint of breakpoints) {
-    if (
-      typeof breakpoint !== 'object' ||
-      breakpoint === null ||
-      typeof breakpoint.apply !== 'function'
-    ) {
+  const entries = [...breakpoints];
+  const lastIndex = entries.length - 1;
+  let previousMaxWidth = -1;
+
+  return entries.map((breakpoint, index) => {
+    if (typeof breakpoint !== 'object' || breakpoint === null) {
       throw new TypeError('Each responsive layout breakpoint must provide an apply function.');
     }
-  }
 
-  const boundedBreakpoints = breakpoints.slice(0, -1);
+    const { maxWidth, apply } = breakpoint;
 
-  for (const breakpoint of boundedBreakpoints) {
-    if (breakpoint.maxWidth === undefined) {
-      throw new TypeError('Only the final responsive layout breakpoint may omit maxWidth.');
+    if (typeof apply !== 'function') {
+      throw new TypeError('Each responsive layout breakpoint must provide an apply function.');
     }
 
-    assertNonNegativeFinite(breakpoint.maxWidth, 'Responsive layout maxWidth');
-  }
+    if (maxWidth === undefined) {
+      if (index !== lastIndex) {
+        throw new TypeError('Only the final responsive layout breakpoint may omit maxWidth.');
+      }
 
-  if (breakpoints.at(-1)?.maxWidth !== undefined) {
-    throw new TypeError('The final responsive layout breakpoint must omit maxWidth.');
-  }
+      return { breakpoint, maxWidth: Infinity, apply };
+    }
 
-  const widths = boundedBreakpoints.map(({ maxWidth }) => maxWidth!);
+    if (index === lastIndex) {
+      throw new TypeError('The final responsive layout breakpoint must omit maxWidth.');
+    }
 
-  if (widths.some((width, index) => index > 0 && width <= widths[index - 1]!)) {
-    throw new TypeError('Responsive layout maxWidth values must be strictly increasing.');
-  }
+    assertNonNegativeFinite(maxWidth, 'Responsive layout maxWidth');
+
+    if (maxWidth <= previousMaxWidth) {
+      throw new TypeError('Responsive layout maxWidth values must be strictly increasing.');
+    }
+
+    previousMaxWidth = maxWidth;
+
+    return { breakpoint, maxWidth, apply };
+  });
 }

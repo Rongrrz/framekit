@@ -71,6 +71,24 @@ describe('responsive layouts', () => {
     },
   );
 
+  it('continues using the viewport breakpoint and callbacks it validated when binding', () => {
+    const owner = createFrame();
+    const desktop = vi.fn();
+    const options = { breakpoint: 700, mobile: vi.fn(), desktop };
+
+    vi.stubGlobal('innerWidth', 640);
+    bindResponsiveLayout(owner, options);
+
+    options.breakpoint = 1000;
+    options.desktop = vi.fn();
+    vi.stubGlobal('innerWidth', 800);
+    window.dispatchEvent(new Event('resize'));
+
+    expect(desktop).toHaveBeenCalledOnce();
+    expect(options.desktop).not.toHaveBeenCalled();
+    owner.destroy();
+  });
+
   it('uses the owner document viewport rather than the global window', () => {
     const iframe = document.createElement('iframe');
     iframe.srcdoc = '<!doctype html><html><head></head><body></body></html>';
@@ -202,24 +220,33 @@ describe('responsive layouts', () => {
     container.destroy();
   });
 
-  it('records the active container breakpoint before applying its layout', () => {
-    const resizeObserver = installResizeObserver();
+  it('continues using the ranges and callbacks it validated when binding', () => {
+    const resize = installResizeObserver();
     const owner = createFrame();
     const bounds = stubBounds(owner.unsafeElement, 400, 300);
-    const compact = vi.fn();
-    const wide = vi.fn(() => resizeObserver());
+    const compact = { maxWidth: 600, apply: vi.fn() };
+    const wide = { apply: vi.fn() };
+    const breakpoints: [typeof compact, typeof wide] = [compact, wide];
+    const applyWide = wide.apply;
 
-    bindResponsiveLayout(owner, {
-      observe: owner,
-      breakpoints: [{ maxWidth: 600, apply: compact }, { apply: wide }],
-    });
+    bindResponsiveLayout(owner, { observe: owner, breakpoints });
 
+    compact.maxWidth = 900;
+    wide.apply = vi.fn();
+    breakpoints.pop();
     bounds.width = 800;
-    resizeObserver();
+    resize();
     clock.advance();
 
-    expect(compact).toHaveBeenCalledOnce();
-    expect(wide).toHaveBeenCalledOnce();
+    expect(compact.apply).toHaveBeenCalledOnce();
+    expect(applyWide).toHaveBeenCalledExactlyOnceWith({
+      width: 800,
+      height: 300,
+      breakpoint: wide,
+      previousBreakpoint: compact,
+    });
+    expect(applyWide.mock.calls[0]![0].breakpoint).toBe(wide);
+    expect(wide.apply).not.toHaveBeenCalled();
     owner.destroy();
   });
 
