@@ -1,7 +1,8 @@
 import type { GuiObject } from '#elements/gui-object.js';
-import { createScreenGui } from '#elements/screen-gui.js';
+import { createScreenGui, mountScreenGui } from '#elements/screen-gui.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
+import { getContainingShadowRoot } from '#internal/dom/environment.js';
 import { preserveInlineStyles, removeStyle, setStyle } from '#internal/dom/styles.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
@@ -57,7 +58,9 @@ export const createFloatingPanelPortal = (
     throw new TypeError('Tooltip content must be non-interactive.');
   }
 
-  if (panel.id && !canReferenceElementId(document.documentElement, panel)) {
+  const originalId = panel.id;
+
+  if (originalId && !canReferenceElementId(element, panel)) {
     throw new Error('Floating panel content must have a unique id.');
   }
 
@@ -71,7 +74,8 @@ export const createFloatingPanelPortal = (
   const restorePanelAttributes = preserveAttributes(panel, ['id', 'role']);
   const restorePanelStyles = preserveInlineStyles(panel, ['pointer-events']);
   const restoreExpanded = preserveAttributes(element, ['aria-expanded']);
-  const id = panel.id || createScopedId(document.documentElement, `framekit-${options.kind}`);
+  const idPrefix = `framekit-${options.kind}`;
+  let id = originalId || createScopedId(element, idPrefix);
   const relation = popover ? 'aria-controls' : 'aria-describedby';
   let addedRelation = false;
 
@@ -82,6 +86,46 @@ export const createFloatingPanelPortal = (
 
   const layerElement = layer.unsafeElement;
   const supportsPopover = typeof layerElement.showPopover === 'function';
+
+  const unlinkPanel = (): void => {
+    if (!addedRelation) {
+      return;
+    }
+
+    const remaining = (element.getAttribute(relation) ?? '')
+      .split(/\s+/)
+      .filter((token) => token && token !== id);
+
+    if (remaining.length) {
+      element.setAttribute(relation, remaining.join(' '));
+    } else {
+      element.removeAttribute(relation);
+    }
+
+    addedRelation = false;
+  };
+
+  const mountLayer = (): void => {
+    if (!canReferenceElementId(element, panel)) {
+      unlinkPanel();
+
+      if (originalId) {
+        throw new Error('Floating panel content must have a unique id.');
+      }
+
+      id = createScopedId(element, idPrefix);
+      panel.id = id;
+    }
+
+    mountScreenGui(layer, resolvePanelMount(element));
+
+    const existingRelation = element.getAttribute(relation) ?? '';
+
+    if (!existingRelation.split(/\s+/).includes(id)) {
+      element.setAttribute(relation, [existingRelation, id].filter(Boolean).join(' '));
+      addedRelation = true;
+    }
+  };
 
   const syncAppearance = (): void => {
     const appearance = window.getComputedStyle(element);
@@ -144,6 +188,7 @@ export const createFloatingPanelPortal = (
 
     const shown = withCleanupOnError(
       () => {
+        mountLayer();
         syncAppearance();
 
         if (layer.isDestroyed()) {
@@ -177,17 +222,7 @@ export const createFloatingPanelPortal = (
   };
 
   const restoreTrigger = (): void => {
-    if (addedRelation) {
-      const remaining = (element.getAttribute(relation) ?? '')
-        .split(/\s+/)
-        .filter((token) => token && token !== id);
-
-      if (remaining.length) {
-        element.setAttribute(relation, remaining.join(' '));
-      } else {
-        element.removeAttribute(relation);
-      }
-    }
+    unlinkPanel();
 
     if (popover) {
       restoreExpanded();
@@ -250,16 +285,7 @@ export const createFloatingPanelPortal = (
       panel.setAttribute('role', popover ? (originalRole ?? 'group') : 'tooltip');
       panel.style.pointerEvents = followCursor ? 'none' : 'auto';
       content.Parent = layer;
-      // Modal dialogs make outside content inert even when it enters the top layer.
-      layer.mount(element.closest('dialog') ?? document.body ?? document.documentElement);
-
-      const existingRelation = element.getAttribute(relation) ?? '';
-
-      if (!existingRelation.split(/\s+/).includes(id)) {
-        element.setAttribute(relation, [existingRelation, id].filter(Boolean).join(' '));
-        addedRelation = true;
-      }
-
+      mountLayer();
       setExpanded(false);
 
       return Object.freeze({
@@ -281,3 +307,22 @@ export const createFloatingPanelPortal = (
     'Floating panel portal setup and cleanup failed.',
   );
 };
+
+function resolvePanelMount(trigger: HTMLElement): HTMLElement | ShadowRoot {
+  const document = trigger.ownerDocument;
+  // Modal dialogs keep their descendants interactive. ARIA ID references stay within the tree.
+  const localMount = trigger.closest('dialog') ?? getContainingShadowRoot(trigger);
+
+  if (localMount) {
+    return localMount;
+  }
+
+  // Carry a portal along with its detached GUI when the caller mounts the tree later.
+  const root = trigger.getRootNode();
+
+  if (root !== trigger && root instanceof document.defaultView!.HTMLElement) {
+    return root;
+  }
+
+  return document.body ?? document.documentElement;
+}

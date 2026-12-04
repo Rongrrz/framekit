@@ -488,6 +488,32 @@ describe('tooltips', () => {
     expect(ownerDocument.getElementById(id)).toBeNull();
   });
 
+  it('replaces a generated ID that collides after a detached trigger enters a shadow root', () => {
+    const target = trackNode(createTextButton());
+    const tooltip = trackNode(createFrame());
+    vi.spyOn(target.unsafeElement, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(100, 100, 120, 40),
+    );
+    const dispose = bindTooltip(target, tooltip, { delay: 0 });
+    const originalId = tooltip.unsafeElement.id;
+    const host = document.body.appendChild(document.createElement('div'));
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const collision = document.createElement('div');
+    collision.id = originalId;
+    shadow.append(target.unsafeElement, collision);
+
+    pointer(target.unsafeElement, 'pointerenter');
+
+    const id = target.unsafeElement.getAttribute('aria-describedby')!;
+    expect(id).not.toBe(originalId);
+    expect(shadow.getElementById(id)).toBe(tooltip.unsafeElement);
+    expect(shadow.getElementById(originalId)).toBe(collision);
+    dispose();
+    expect(target.unsafeElement.hasAttribute('aria-describedby')).toBe(false);
+    expect(shadow.getElementById(id)).toBeNull();
+    host.remove();
+  });
+
   it('rejects invalid bindings before changing content or mounting a layer', () => {
     const { root, target, tooltip } = fixture();
     expect(() => bindTooltip(target, tooltip, { delay: -1 })).toThrow(/delay/);

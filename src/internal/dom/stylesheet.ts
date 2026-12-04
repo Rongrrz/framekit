@@ -1,6 +1,6 @@
 import { assertString } from '#internal/validation.js';
 
-import { resolveOwnerDocument, type DomOptions } from './environment.js';
+import { getContainingShadowRoot, resolveOwnerDocument, type DomOptions } from './environment.js';
 
 /** Installation options for FrameKit's shared pseudo-element and interaction styles. */
 export type StyleOptions = DomOptions & Readonly<{ nonce?: string }>;
@@ -29,17 +29,11 @@ export function installFrameKitStyles(options: StyleOptions = {}): void {
 }
 
 /** Makes shared rules available within a shadow tree, using the document's stylesheet nonce. */
-export function installFrameKitShadowStyles(element: Element): void {
-  const root = element.getRootNode();
+export function installFrameKitShadowStyles(container: Element | ShadowRoot): void {
+  const shadow = getContainingShadowRoot(container);
 
-  if (root.nodeType !== root.DOCUMENT_FRAGMENT_NODE || !('host' in root)) {
-    return;
-  }
-
-  const shadow = root as ShadowRoot;
-
-  if (!shadow.querySelector(stylesheetSelector)) {
-    const source = element.ownerDocument.querySelector<HTMLStyleElement>(stylesheetSelector);
+  if (shadow && !shadow.querySelector(stylesheetSelector)) {
+    const source = container.ownerDocument.querySelector<HTMLStyleElement>(stylesheetSelector);
     appendSharedStyles(shadow, source?.nonce || undefined);
   }
 }

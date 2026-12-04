@@ -1,5 +1,55 @@
 import { expect, openFrameKit, test } from './fixtures.js';
 
+for (const bindBeforeMount of [false, true]) {
+  test(`keeps a popover in its trigger's shadow root (bound before mount: ${bindBeforeMount})`, async ({
+    page,
+  }) => {
+    await openFrameKit(page);
+    const linked = await page.evaluate((bindBeforeMount) => {
+      const { bindPopover, createFrame, createScreenGui, createTextButton, udim2FromOffset } =
+        window.framekit;
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open' });
+      const mount = document.createElement('div');
+      const unrelated = document.createElement('div');
+      unrelated.id = 'shadow-actions';
+      document.querySelector('#root')!.append(host, unrelated);
+      shadow.append(mount);
+
+      const gui = createScreenGui();
+      const trigger = createTextButton({ Text: 'Shadow actions' });
+      trigger.Parent = gui;
+      const panel = createFrame({ Size: udim2FromOffset(120, 50) });
+      const command = createTextButton({ Text: 'Shadow command' });
+      command.Parent = panel;
+
+      if (!bindBeforeMount) {
+        gui.mount(mount);
+        panel.unsafeElement.id = unrelated.id;
+      }
+
+      bindPopover(trigger, panel);
+
+      if (bindBeforeMount) {
+        gui.mount(mount);
+      }
+
+      const id = trigger.unsafeElement.getAttribute('aria-controls')!;
+
+      return shadow.getElementById(id) === panel.unsafeElement;
+    }, bindBeforeMount);
+
+    expect(linked).toBe(true);
+    const trigger = page.getByRole('button', { name: 'Shadow actions' });
+    await trigger.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('button', { name: 'Shadow command' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+}
+
 test('popover Tab skips unavailable controls and resumes the page tab order after the trigger', async ({
   page,
 }) => {

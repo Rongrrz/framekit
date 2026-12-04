@@ -1,3 +1,4 @@
+import { getTreeActiveElement } from '#internal/dom/environment.js';
 import { udim2FromOffset } from '#values/udim.js';
 import { vector2, type Vector2 } from '#values/vector2.js';
 
@@ -43,7 +44,7 @@ export const createFloatingPanelController = (
   let disposed = false;
   let hovered = false;
   let panelHovered = false;
-  let focused = target.contains(document.activeElement);
+  let focused = target.contains(getTreeActiveElement(target));
   let pointerFocus = false;
   let pinned = false;
   let dismissed = false;
@@ -54,12 +55,15 @@ export const createFloatingPanelController = (
   const motion = createPanelMotion(portal, options, () => hideImmediately());
 
   // Pointer clicks may leave DOM focus behind. Only focus-visible keeps a tooltip open.
-  const hasFocus = (): boolean =>
-    popover
-      ? focused
-      : !pointerFocus &&
-        target.contains(document.activeElement) &&
-        document.activeElement?.matches(':focus-visible') === true;
+  const hasFocus = (): boolean => {
+    if (popover) {
+      return focused;
+    }
+
+    const active = getTreeActiveElement(target);
+
+    return !pointerFocus && target.contains(active) && active?.matches(':focus-visible') === true;
+  };
 
   const isTriggered = (): boolean =>
     pinned || (hoverEnabled && (hovered || panelHovered || hasFocus()));
@@ -279,7 +283,7 @@ export const createFloatingPanelController = (
     keyboardInput: (): void => {
       pointerFocus = false;
 
-      if (target.contains(document.activeElement)) {
+      if (target.contains(getTreeActiveElement(target))) {
         update();
       }
     },

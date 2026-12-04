@@ -51,7 +51,7 @@ const screenGuiMethods = Object.freeze({
   },
 } satisfies typeof guiEventMethods & ScreenGuiMethods);
 
-const mountTargets = new WeakMap<ScreenGui, HTMLElement>();
+const mountTargets = new WeakMap<ScreenGui, HTMLElement | ShadowRoot>();
 
 /** Creates an unmounted full-viewport GUI root. */
 export function createScreenGui(
@@ -114,7 +114,7 @@ function validateScreenGuiProperties(properties: Readonly<ScreenGuiProperties>):
 }
 
 /** Mounts a full-viewport ScreenGui beneath the supplied DOM owner. */
-function mountScreenGui(gui: ScreenGui, target: string | HTMLElement): void {
+export function mountScreenGui(gui: ScreenGui, target: string | HTMLElement | ShadowRoot): void {
   getActiveNodeState(gui);
 
   const element = resolveMountTarget(gui, target);
@@ -125,7 +125,7 @@ function mountScreenGui(gui: ScreenGui, target: string | HTMLElement): void {
 
   installFrameKitShadowStyles(element);
 
-  if (mountTargets.get(gui) === element && gui.unsafeElement.parentElement === element) {
+  if (mountTargets.get(gui) === element && gui.unsafeElement.parentNode === element) {
     return;
   }
 
@@ -144,7 +144,7 @@ function isScreenGuiMounted(gui: ScreenGui): boolean {
 
   const target = mountTargets.get(gui);
 
-  if (!target || gui.unsafeElement.parentElement !== target) {
+  if (!target || gui.unsafeElement.parentNode !== target) {
     mountTargets.delete(gui);
 
     return false;
@@ -153,7 +153,10 @@ function isScreenGuiMounted(gui: ScreenGui): boolean {
   return true;
 }
 
-function resolveMountTarget(gui: ScreenGui, target: string | HTMLElement): HTMLElement {
+function resolveMountTarget(
+  gui: ScreenGui,
+  target: string | HTMLElement | ShadowRoot,
+): HTMLElement | ShadowRoot {
   if (typeof target !== 'string') {
     return target;
   }

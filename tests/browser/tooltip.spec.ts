@@ -68,3 +68,30 @@ for (const followCursor of [false, true]) {
     await expect(tooltip).toBeVisible();
   });
 }
+
+test('keyboard focus shows the description within the trigger shadow root', async ({ page }) => {
+  await openFrameKit(page);
+  const linked = await page.evaluate(() => {
+    const { bindTooltip, createScreenGui, createTextButton } = window.framekit;
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const mount = document.createElement('div');
+    document.querySelector('#root')!.append(host);
+    shadow.append(mount);
+    const gui = createScreenGui();
+    const trigger = createTextButton({ Text: 'Shadow help' });
+    trigger.unsafeElement.tabIndex = 0;
+    trigger.Parent = gui;
+    gui.mount(mount);
+    bindTooltip(trigger, 'Shadow description');
+
+    return shadow.getElementById(trigger.unsafeElement.getAttribute('aria-describedby')!) !== null;
+  });
+
+  const trigger = page.getByRole('button', { name: 'Shadow help' });
+  await expect(trigger).toHaveAccessibleDescription('Shadow description');
+  await page.keyboard.press('Tab');
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole('tooltip')).toBeVisible();
+  expect(linked).toBe(true);
+});

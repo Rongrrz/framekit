@@ -25,6 +25,15 @@ export function getTreeActiveElement(element: Element): Element | null {
   return 'activeElement' in root ? (root as Document | ShadowRoot).activeElement : null;
 }
 
+/** Finds the containing shadow root even when its host uses closed mode. */
+export function getContainingShadowRoot(node: Node): ShadowRoot | undefined {
+  const root = node.getRootNode();
+
+  if (root.nodeType === root.DOCUMENT_FRAGMENT_NODE && 'host' in root) {
+    return root as ShadowRoot;
+  }
+}
+
 /** Reads the first event-path target available to the current listener. */
 export function getEventOrigin(event: Event): EventTarget | null {
   return event.composedPath()[0] ?? event.target;
