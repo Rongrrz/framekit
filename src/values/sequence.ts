@@ -3,20 +3,19 @@ import { assertFiniteNumber } from '#internal/validation.js';
 
 import { assertColor3, type Color3 } from './color3.js';
 
-/** A color at a normalized point in a ColorSequence. */
-export type ColorSequenceKeypoint = Readonly<{
+type SequenceKeypoint<Value> = Readonly<{
   Time: number;
-  Value: Color3;
+  Value: Value;
 }>;
+
+/** A color at a normalized point in a ColorSequence. */
+export type ColorSequenceKeypoint = SequenceKeypoint<Color3>;
 
 /** An immutable color gradient from time 0 to 1. */
 export type ColorSequence = readonly ColorSequenceKeypoint[];
 
 /** A number at a normalized point in a NumberSequence. */
-export type NumberSequenceKeypoint = Readonly<{
-  Time: number;
-  Value: number;
-}>;
+export type NumberSequenceKeypoint = SequenceKeypoint<number>;
 
 /** An immutable numeric gradient from time 0 to 1. */
 export type NumberSequence = readonly NumberSequenceKeypoint[];
@@ -27,10 +26,10 @@ export function colorSequence(
   second: Color3 | ColorSequenceKeypoint,
   ...remaining: readonly (Color3 | ColorSequenceKeypoint)[]
 ): ColorSequence {
-  const values = [first, second, ...remaining];
-
-  const keypoints = snapshotPropertyValue(
-    isColorSequenceKeypoint(first) ? values.map(asColorKeypoint) : evenlySpace(values.map(asColor)),
+  const keypoints = createSequenceKeypoints<Color3>(
+    [first, second, ...remaining],
+    (value): value is ColorSequenceKeypoint => isRecord(value) && 'Time' in value,
+    'ColorSequence cannot mix colors and keypoints.',
   );
 
   assertColorSequence(keypoints);
@@ -44,10 +43,10 @@ export function numberSequence(
   second: number | NumberSequenceKeypoint,
   ...remaining: readonly (number | NumberSequenceKeypoint)[]
 ): NumberSequence {
-  const values = [first, second, ...remaining];
-
-  const keypoints = snapshotPropertyValue(
-    typeof first === 'number' ? evenlySpace(values.map(asNumber)) : values.map(asNumberKeypoint),
+  const keypoints = createSequenceKeypoints<number>(
+    [first, second, ...remaining],
+    (value): value is NumberSequenceKeypoint => typeof value !== 'number',
+    'NumberSequence cannot mix numbers and keypoints.',
   );
 
   assertNumberSequence(keypoints);
@@ -67,10 +66,27 @@ export function assertNumberSequence(value: unknown): asserts value is NumberSeq
   });
 }
 
-function evenlySpace<Value>(values: readonly Value[]): { Time: number; Value: Value }[] {
-  const finalIndex = values.length - 1;
+function createSequenceKeypoints<Value>(
+  values: readonly [Value | SequenceKeypoint<Value>, ...(Value | SequenceKeypoint<Value>)[]],
+  isKeypoint: (value: Value | SequenceKeypoint<Value>) => value is SequenceKeypoint<Value>,
+  mixedInputMessage: string,
+): readonly SequenceKeypoint<Value>[] {
+  const hasExplicitTimes = isKeypoint(values[0]);
+  const lastIndex = values.length - 1;
 
-  return values.map((value, index) => ({ Time: index / finalIndex, Value: value }));
+  const keypoints = values.map((value, index) => {
+    if (isKeypoint(value)) {
+      if (hasExplicitTimes) {
+        return value;
+      }
+    } else if (!hasExplicitTimes) {
+      return { Time: index / lastIndex, Value: value };
+    }
+
+    throw new TypeError(mixedInputMessage);
+  });
+
+  return snapshotPropertyValue(keypoints);
 }
 
 function assertSequence(
@@ -82,6 +98,7 @@ function assertSequence(
     throw new TypeError(`${name} must contain at least two keypoints.`);
   }
 
+  let firstTime: number | undefined;
   let previousTime = -1;
 
   for (const [index, keypoint] of value.entries()) {
@@ -89,61 +106,23 @@ function assertSequence(
       throw new TypeError(`${name}[${index}] must be a keypoint.`);
     }
 
-    assertFiniteNumber(keypoint.Time, `${name}[${index}].Time`);
+    const time = keypoint.Time;
+    assertFiniteNumber(time, `${name}[${index}].Time`);
 
-    if (keypoint.Time < 0 || keypoint.Time > 1 || keypoint.Time <= previousTime) {
+    if (time < 0 || time > 1 || time <= previousTime) {
       throw new RangeError(`${name} times must increase from 0 to 1.`);
     }
 
-    previousTime = keypoint.Time;
+    firstTime ??= time;
+    previousTime = time;
     validateValue(keypoint, index);
   }
 
-  const keypoints = value as readonly { Time: number }[];
-
-  if (keypoints[0]!.Time !== 0 || keypoints.at(-1)!.Time !== 1) {
+  if (firstTime !== 0 || previousTime !== 1) {
     throw new RangeError(`${name} must begin at 0 and end at 1.`);
   }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
-}
-
-function isColorSequenceKeypoint(
-  value: Color3 | ColorSequenceKeypoint,
-): value is ColorSequenceKeypoint {
-  return 'Time' in value;
-}
-
-function asColor(value: Color3 | ColorSequenceKeypoint): Color3 {
-  if (isColorSequenceKeypoint(value)) {
-    throw new TypeError('ColorSequence cannot mix colors and keypoints.');
-  }
-
-  return value;
-}
-
-function asColorKeypoint(value: Color3 | ColorSequenceKeypoint): ColorSequenceKeypoint {
-  if (!isColorSequenceKeypoint(value)) {
-    throw new TypeError('ColorSequence cannot mix colors and keypoints.');
-  }
-
-  return value;
-}
-
-function asNumber(value: number | NumberSequenceKeypoint): number {
-  if (typeof value !== 'number') {
-    throw new TypeError('NumberSequence cannot mix numbers and keypoints.');
-  }
-
-  return value;
-}
-
-function asNumberKeypoint(value: number | NumberSequenceKeypoint): NumberSequenceKeypoint {
-  if (typeof value === 'number') {
-    throw new TypeError('NumberSequence cannot mix numbers and keypoints.');
-  }
-
-  return value;
 }
