@@ -16,6 +16,11 @@ const entities: ReadonlyMap<string, string> = new Map([
   ['apos', "'"],
 ]);
 
+const entityPattern = /&(?:[a-z]+|#\d+|#x[\da-f]+);/gi;
+
+// Consume unfinished markup through the end so each '<' does not scan the same suffix again.
+const richTextToken = new RegExp(`<[^>]*(?:>|$)|${entityPattern.source}`, entityPattern.flags);
+
 /** Supports b, i, u, s, br, and six/eight-digit font colors; unknown markup stays literal. */
 export function createRichTextContent(document: Document, source: string): RichTextContent {
   const root = document.createElement('span');
@@ -26,18 +31,42 @@ export function createRichTextContent(document: Document, source: string): RichT
   );
   root.style.setProperty('-webkit-text-stroke-width', 'var(--framekit-text-stroke-width, 0px)');
   root.style.setProperty('paint-order', 'stroke fill');
+
   const stack = [{ tag: '', element: root }];
   const colors: ColoredSpan[] = [];
+  const pendingText: string[] = [];
   let offset = 0;
 
-  for (const token of source.matchAll(/<[^>]*>|&(?:[a-z]+|#\d+|#x[\da-f]+);/gi)) {
-    const parent = stack.at(-1)!.element;
-    parent.append(source.slice(offset, token.index));
-    const markup = token[0];
-    offset = token.index + markup.length;
-    const opening = /^<(b|i|u|s)>$/i.exec(markup);
-    const closing = /^<\/(b|i|u|s|font)>$/i.exec(markup);
-    const font = /^<font\s+color\s*=\s*(["'])(#[\da-f]{6}(?:[\da-f]{2})?)\1\s*>$/i.exec(markup);
+  function flushText(parent: HTMLElement): void {
+    if (pendingText.length > 0) {
+      parent.append(pendingText.join(''));
+      pendingText.length = 0;
+    }
+  }
+
+  for (const match of source.matchAll(richTextToken)) {
+    const token = match[0];
+
+    if (offset < match.index) {
+      pendingText.push(source.slice(offset, match.index));
+    }
+
+    offset = match.index + token.length;
+
+    if (token[0] === '&') {
+      pendingText.push(decodeEntity(token));
+      continue;
+    }
+
+    if (!token.endsWith('>')) {
+      pendingText.push(token.replace(entityPattern, decodeEntity));
+      break;
+    }
+
+    const parent = stack.at(-1)!;
+    const opening = /^<(b|i|u|s)>$/i.exec(token);
+    const closing = /^<\/(b|i|u|s|font)>$/i.exec(token);
+    const font = /^<font\s+color\s*=\s*(["'])(#[\da-f]{6}(?:[\da-f]{2})?)\1\s*>$/i.exec(token);
 
     if (opening || font) {
       const tag = opening?.[1]!.toLowerCase() ?? 'font';
@@ -52,18 +81,22 @@ export function createRichTextContent(document: Document, source: string): RichT
         });
       }
 
-      parent.append(element);
+      flushText(parent.element);
+      parent.element.append(element);
       stack.push({ tag, element });
-    } else if (closing && closing[1]!.toLowerCase() === stack.at(-1)!.tag) {
+    } else if (closing && closing[1]!.toLowerCase() === parent.tag) {
+      flushText(parent.element);
       stack.pop();
-    } else if (/^<br\s*\/?>$/i.test(markup)) {
-      parent.append('\n');
     } else {
-      parent.append(markup[0] === '&' ? decodeEntity(markup) : markup);
+      pendingText.push(/^<br\s*\/?>$/i.test(token) ? '\n' : token);
     }
   }
 
-  stack.at(-1)!.element.append(source.slice(offset));
+  if (offset < source.length) {
+    pendingText.push(source.slice(offset));
+  }
+
+  flushText(stack.at(-1)!.element);
 
   return { element: root, colors };
 }

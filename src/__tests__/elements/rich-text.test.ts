@@ -65,4 +65,18 @@ describe('rich text', () => {
     expect(label.unsafeElement.textContent).toBe('<amp>&constructor; &toString;</amp>');
     label.destroy();
   });
+
+  it('preserves unfinished markup while decoding its text entities', () => {
+    const brackets = '<'.repeat(256);
+    const label = createTextLabel({
+      RichText: true,
+      Text: `<b>Before &amp; after<br><unknown title="&quot;">${brackets} &quot; &#65; &amp;lt;`,
+    });
+
+    expect(label.unsafeElement.querySelector('b')?.textContent).toBe(
+      `Before & after\n<unknown title="&quot;">${brackets} " A &lt;`,
+    );
+    expect(label.unsafeElement.querySelector('unknown')).toBeNull();
+    label.destroy();
+  });
 });
