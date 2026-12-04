@@ -2,6 +2,54 @@ import type { Instance } from 'framekit';
 
 import { expect, openFrameKit, test } from './fixtures.js';
 
+test('native text normalization keeps properties and change events in sync', async ({ page }) => {
+  await openFrameKit(page);
+  const result = await page.evaluate(() => {
+    const { createTextArea, createTextInput } = window.framekit;
+    const input = createTextInput({ Text: '  first@example.com\r\n  ' });
+    const area = createTextArea({ Text: 'First\r\nSecond' });
+    const read = (control: {
+      Text: string;
+      unsafeElement: HTMLInputElement | HTMLTextAreaElement;
+    }) => [control.Text, control.unsafeElement.value];
+    const inputAtCreation = read(input);
+    const areaAtCreation = read(area);
+    const events: [string, string][] = [];
+    let inputEvents = 0;
+    input.onPropertyChanged('Text', (next, previous) => events.push([next, previous]));
+    input.onTextChanged(() => inputEvents++);
+
+    input.InputType = 'Email';
+    const afterTypeChange = read(input);
+    input.Text = '  next@example.com  ';
+    input.Text = 'next@example.com\r\n';
+    area.Text = 'Third\rFourth';
+
+    return {
+      inputAtCreation,
+      areaAtCreation,
+      afterTypeChange,
+      lastInput: read(input),
+      lastArea: read(area),
+      events,
+      inputEvents,
+    };
+  });
+
+  expect(result).toEqual({
+    inputAtCreation: ['  first@example.com  ', '  first@example.com  '],
+    areaAtCreation: ['First\nSecond', 'First\nSecond'],
+    afterTypeChange: ['first@example.com', 'first@example.com'],
+    lastInput: ['next@example.com', 'next@example.com'],
+    lastArea: ['Third\nFourth', 'Third\nFourth'],
+    events: [
+      ['first@example.com', '  first@example.com  '],
+      ['next@example.com', 'first@example.com'],
+    ],
+    inputEvents: 0,
+  });
+});
+
 test('padded text contributes its wrapped height to nested automatic layouts and remains selectable', async ({
   page,
 }) => {

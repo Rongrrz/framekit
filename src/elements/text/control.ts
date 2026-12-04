@@ -102,8 +102,29 @@ export function createTextControl<
     initialProperties,
 
     renderProperties: (properties, changedProperties) => {
-      renderTextControlProperties(element, properties, changedProperties);
+      const previousText = element.value;
       renderProperties?.(properties, changedProperties);
+
+      // Apply the input type before writing Text and leave native edits at the existing offset.
+      const textChanged = changedProperties.has('Text');
+
+      if (textChanged && element.value !== properties.Text) {
+        element.value = properties.Text;
+      }
+
+      const acceptedText = element.value;
+
+      if (acceptedText !== properties.Text && (textChanged || acceptedText !== previousText)) {
+        renderTextControlProperties(
+          element,
+          { ...properties, Text: acceptedText },
+          textChanged ? changedProperties : new Set<PropertyKey>([...changedProperties, 'Text']),
+        );
+
+        return { Text: acceptedText } as Partial<Properties>;
+      }
+
+      renderTextControlProperties(element, properties, changedProperties);
     },
 
     methods: textChangedEventMethods,
@@ -162,17 +183,12 @@ export function createDefaultTextControlProperties(name: string): TextControlPro
   };
 }
 
-function renderTextControlProperties<Properties extends TextControlProperties>(
+function renderTextControlProperties(
   element: NativeTextControl,
-  properties: Readonly<Properties>,
-  changedProperties: ReadonlySet<keyof Properties>,
+  properties: Readonly<TextControlProperties>,
+  changedProperties: ReadonlySet<PropertyKey>,
 ): void {
   renderTextStyle(element, properties, changedProperties);
-
-  // Leave native selection and composition alone when the browser already has this value.
-  if (changedProperties.has('Text') && element.value !== properties.Text) {
-    element.value = properties.Text;
-  }
 
   if (changedProperties.has('PlaceholderText')) {
     element.placeholder = properties.PlaceholderText;

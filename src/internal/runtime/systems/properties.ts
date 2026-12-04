@@ -222,9 +222,10 @@ function commitPropertyPatch<Properties extends InstanceProperties>(
   const { nextProperties, changedProperties } = prepared;
   const previousProperties = state.properties;
   state.properties = nextProperties;
+  let reconciled: Partial<Properties> | void;
 
   try {
-    rendering.renderPropertyChanges(node, changedProperties);
+    reconciled = rendering.renderPropertyChanges(node, changedProperties);
   } catch (error) {
     state.properties = previousProperties;
 
@@ -240,7 +241,15 @@ function commitPropertyPatch<Properties extends InstanceProperties>(
     throw error;
   }
 
-  return { previousProperties, nextProperties: state.properties, changedProperties };
+  const renderedProperties = reconciled
+    ? new Set([...changedProperties, ...(Object.keys(reconciled) as (keyof Properties)[])])
+    : changedProperties;
+
+  return {
+    previousProperties,
+    nextProperties: state.properties,
+    changedProperties: renderedProperties,
+  };
 }
 
 function validateModifierRelationships<Properties extends InstanceProperties>(
@@ -278,11 +287,11 @@ function emitPropertyChanges<Properties extends InstanceProperties>(
   commit: PropertyCommit<Properties>,
 ): void {
   for (const property of commit.changedProperties) {
-    emitNodeEvent(
-      node,
-      property,
-      commit.nextProperties[property],
-      commit.previousProperties[property],
-    );
+    const next = commit.nextProperties[property];
+    const previous = commit.previousProperties[property];
+
+    if (!Object.is(next, previous)) {
+      emitNodeEvent(node, property, next, previous);
+    }
   }
 }

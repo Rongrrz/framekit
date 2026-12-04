@@ -23,7 +23,7 @@ const layoutPasses = new WeakMap<Instance, object>();
 export function renderPropertyChanges<Properties extends InstanceProperties>(
   node: Instance<Properties>,
   changedProperties: ReadonlySet<keyof Properties>,
-): void {
+): Partial<Properties> | void {
   const state = getNodeState(node);
 
   if (isModifierState(state)) {
@@ -42,35 +42,49 @@ export function renderPropertyChanges<Properties extends InstanceProperties>(
     return;
   }
 
-  if (state.kind === 'gui') {
-    renderNode(node, changedProperties);
-  }
+  const reconciled = renderNode(node, changedProperties);
 
   if (state.parent && affectsParentLayout(changedProperties) && layoutsByNode.has(state.parent)) {
     renderLayouts(state.parent);
   }
+
+  return reconciled;
 }
 
 /** Renders changed base properties and reconciles target-dependent style modifiers. */
 export function renderNode<Properties extends InstanceProperties>(
   node: Instance<Properties>,
   changedProperties: ReadonlySet<keyof Properties>,
-): void {
+): Partial<Properties> | void {
   const state = getNodeState(node);
 
   if (state.kind !== 'gui') {
     return;
   }
 
-  const reconciledProperties = state.renderProperties?.(state.properties, changedProperties);
+  const requested = state.properties;
+  let reconciled = state.renderProperties?.(requested, changedProperties);
 
-  if (reconciledProperties) {
-    state.properties = { ...state.properties, ...reconciledProperties };
+  if (reconciled) {
+    if (state.properties !== requested) {
+      // A callback reached during rendering may already have replaced a proposed value.
+      reconciled = { ...reconciled };
+
+      for (const property of Object.keys(reconciled) as (keyof Properties)[]) {
+        if (!Object.is(state.properties[property], requested[property])) {
+          delete reconciled[property];
+        }
+      }
+    }
+
+    state.properties = { ...state.properties, ...reconciled };
   }
 
   if (state.modifiers.size > 0) {
     renderModifierStyles(node);
   }
+
+  return reconciled;
 }
 
 function affectsParentLayout<Properties extends InstanceProperties>(
