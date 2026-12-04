@@ -113,6 +113,36 @@ it('honors selection changes made synchronously by panel property observers', ()
   ]);
 });
 
+it.each(['programmatic selection', 'arrow navigation'] as const)(
+  'preserves focus moved by a panel observer during %s',
+  (interaction) => {
+    const { root, items, selection } = createTabs();
+    const outside = own(createTextButton({ Text: 'Outside tabs' }));
+    const [first, second] = items;
+    document.body.append(root.unsafeElement, outside.unsafeElement);
+    bindTabs(root, items, { selection });
+    first!.panel.onPropertyChanged('Visible', (visible) => {
+      if (!visible) {
+        outside.focus();
+      }
+    });
+
+    first!.tab.focus();
+
+    if (interaction === 'programmatic selection') {
+      selection.set('second');
+    } else {
+      first!.tab.unsafeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }),
+      );
+    }
+
+    expect(second!.panel.Visible).toBe(true);
+    expect(second!.tab.unsafeElement.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(outside.unsafeElement);
+  },
+);
+
 it('keeps one tab stop when a panel observer disables the selected tab', () => {
   const { root, items, selection } = createTabs();
   bindTabs(root, items, { selection });

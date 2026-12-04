@@ -38,6 +38,7 @@ export const bindTabs = <Key extends string | number>(
   assertAllowedValue(orientation, ['Horizontal', 'Vertical'], 'tabs orientation');
   const entries = [...items];
   const element = root.unsafeElement;
+  const document = element.ownerDocument;
   const nodes = entries.flatMap(({ tab, panel }) => [tab, panel]);
 
   const selectedItem = (): TabItem<Key> => {
@@ -58,9 +59,7 @@ export const bindTabs = <Key extends string | number>(
     new Set(nodes).size !== nodes.length ||
     nodes.some(
       (node) =>
-        node.isDestroyed() ||
-        node === root ||
-        node.unsafeElement.ownerDocument !== element.ownerDocument,
+        node.isDestroyed() || node === root || node.unsafeElement.ownerDocument !== document,
     ) ||
     entries.some(
       ({ tab, panel }) =>
@@ -120,13 +119,22 @@ export const bindTabs = <Key extends string | number>(
     runCleanups([...stops, restoreRoot, ...restoreItems], 'Multiple tabs cleanups failed.');
   };
 
+  const readFocus = (): Element | null => getTreeActiveElement(element) ?? document.activeElement;
+
+  const focusWasMoved = (previous: Element | null): boolean => {
+    const current = readFocus();
+
+    // The browser can clear focus when a panel hides or a tab becomes disabled.
+    return current !== null && current !== document.body && current !== previous;
+  };
+
   const update = (): void => {
     if (disposed) {
       return;
     }
 
     const selected = selectedItem();
-    const active = getTreeActiveElement(element);
+    const active = readFocus();
 
     for (const { tab } of entries) {
       tab.unsafeElement.setAttribute('aria-selected', String(tab === selected.tab));
@@ -154,7 +162,7 @@ export const bindTabs = <Key extends string | number>(
         (panel !== selected.panel && panel.unsafeElement.contains(active)),
     );
 
-    if (restoreFocus && focusable) {
+    if (restoreFocus && focusable && !focusWasMoved(active)) {
       focusable.tab.focus();
     }
   };
@@ -214,9 +222,15 @@ export const bindTabs = <Key extends string | number>(
             event.preventDefault();
 
             if (next) {
+              const active = readFocus();
               options.selection.set(next.key);
 
-              if (!disposed && options.selection.get() === next.key && !next.tab.Disabled) {
+              if (
+                !disposed &&
+                options.selection.get() === next.key &&
+                !next.tab.Disabled &&
+                !focusWasMoved(active)
+              ) {
                 next.tab.focus();
               }
             }
