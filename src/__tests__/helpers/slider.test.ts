@@ -103,7 +103,7 @@ it.each([
   expect(thumb.Position).toEqual(udim2(fraction, 0, 0.5, 0));
 });
 
-it('releases pointer capture on disable and destruction and ignores later pointer movement', () => {
+it('releases pointer capture when disabled, reparented, or destroyed', () => {
   const { track, thumb, value } = createSlider();
   vi.spyOn(track.unsafeElement, 'getBoundingClientRect').mockReturnValue(
     new DOMRect(0, 0, 200, 20),
@@ -144,6 +144,16 @@ it('releases pointer capture on disable and destruction and ignores later pointe
   thumb.Disabled = true;
   expect(captured).toBeUndefined();
   thumb.Disabled = false;
+
+  down();
+  thumb.Parent = own(createFrame());
+  thumb.unsafeElement.dispatchEvent(
+    new PointerEvent('pointermove', { pointerId: 7, clientX: 200 }),
+  );
+  expect(captured).toBeUndefined();
+  expect(value.get()).toBe(50);
+
+  thumb.Parent = track;
   down();
   thumb.destroy();
   expect(captured).toBeUndefined();
@@ -154,30 +164,36 @@ it('releases pointer capture on disable and destruction and ignores later pointe
   expect(track.unsafeElement.style.touchAction).toBe('');
 });
 
-it('does not capture the pointer if focusing the thumb disables it', () => {
-  const { track, thumb, value } = createSlider();
-  const capture = vi.fn();
-  Object.assign(thumb.unsafeElement, {
-    setPointerCapture: capture,
-    hasPointerCapture: () => false,
-  });
-  vi.spyOn(track.unsafeElement, 'getBoundingClientRect').mockReturnValue(
-    new DOMRect(0, 0, 200, 20),
-  );
-  document.body.append(track.unsafeElement);
-  bindSlider(track, thumb, { value });
-  thumb.on('focus', () => {
-    thumb.Disabled = true;
-  });
+it.each(['disables the thumb', 'moves the thumb to a different parent'] as const)(
+  'does not capture the pointer if focusing the thumb %s',
+  (change) => {
+    const { track, thumb, value } = createSlider();
+    const capture = vi.fn();
+    Object.assign(thumb.unsafeElement, {
+      setPointerCapture: capture,
+      hasPointerCapture: () => false,
+    });
+    vi.spyOn(track.unsafeElement, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 200, 20),
+    );
+    document.body.append(track.unsafeElement);
+    bindSlider(track, thumb, { value });
+    thumb.on('focus', () => {
+      if (change === 'disables the thumb') {
+        thumb.Disabled = true;
+      } else {
+        thumb.Parent = own(createFrame());
+      }
+    });
 
-  track.unsafeElement.dispatchEvent(
-    new PointerEvent('pointerdown', { pointerId: 7, button: 0, clientX: 100, cancelable: true }),
-  );
+    track.unsafeElement.dispatchEvent(
+      new PointerEvent('pointerdown', { pointerId: 7, button: 0, clientX: 100, cancelable: true }),
+    );
 
-  expect(thumb.Disabled).toBe(true);
-  expect(capture).not.toHaveBeenCalled();
-  expect(value.get()).toBe(0);
-});
+    expect(capture).not.toHaveBeenCalled();
+    expect(value.get()).toBe(0);
+  },
+);
 
 it('rejects invalid range, value, or hierarchy before changing the thumb', () => {
   const { track, thumb, value } = createSlider();

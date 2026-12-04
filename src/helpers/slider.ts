@@ -23,6 +23,8 @@ export type SliderOptions = Readonly<{
   orientation?: 'Horizontal' | 'Vertical';
 }>;
 
+type SliderDrag = Readonly<{ id: number; offset: number }>;
+
 /**
  * Binds an unrotated track and its directly parented button thumb. Owns thumb Position and
  * AnchorPoint, centers its endpoints on the track edges, and uses thumb.Disabled for interaction.
@@ -68,9 +70,12 @@ export const bindSlider = (
   const originalAnchor = thumb.AnchorPoint;
   const restoreTouchAction = preserveInlineStyles(trackElement, ['touch-action']);
   const horizontal = orientation === 'Horizontal';
-  let drag: { id: number; offset: number } | undefined;
+  let drag: SliderDrag | undefined;
   let disposed = false;
   const stops: Unsubscribe[] = [];
+
+  const canInteract = (): boolean =>
+    !disposed && !thumb.isDestroyed() && thumb.Parent === track && !thumb.Disabled;
 
   const cancel = (): void => {
     const pointer = drag;
@@ -110,7 +115,7 @@ export const bindSlider = (
     );
   };
 
-  const movePointer = (event: PointerEvent): void => {
+  const movePointer = (event: PointerEvent, grabOffset: number): void => {
     const bounds = trackElement.getBoundingClientRect();
     const length = horizontal ? bounds.width : bounds.height;
 
@@ -119,9 +124,123 @@ export const bindSlider = (
     }
 
     const offset =
-      (horizontal ? event.clientX - bounds.left : event.clientY - bounds.top) - (drag?.offset ?? 0);
+      (horizontal ? event.clientX - bounds.left : event.clientY - bounds.top) - grabOffset;
     const ratio = offset / length;
     options.value.set(range.valueAtFraction(horizontal ? ratio : 1 - ratio));
+  };
+
+  const startDrag = (event: PointerEvent): void => {
+    if (event.defaultPrevented || event.button !== 0 || drag || !canInteract()) {
+      return;
+    }
+
+    const path = event.composedPath();
+    const control = path.find(
+      (target) =>
+        target instanceof window.Element &&
+        target.matches('button, a, input, textarea, select, [contenteditable]'),
+    );
+
+    if (control && control !== element) {
+      return;
+    }
+
+    event.preventDefault();
+    thumb.focus({ preventScroll: true });
+
+    if (drag || !canInteract()) {
+      return;
+    }
+
+    thumb.setPointerCapture(event.pointerId);
+
+    const grabbedThumb = path.includes(element);
+    let offset = 0;
+
+    if (grabbedThumb) {
+      const bounds = element.getBoundingClientRect();
+      offset = horizontal
+        ? event.clientX - (bounds.left + bounds.width / 2)
+        : event.clientY - (bounds.top + bounds.height / 2);
+    }
+
+    drag = { id: event.pointerId, offset };
+
+    if (!grabbedThumb) {
+      movePointer(event, 0);
+    }
+  };
+
+  const dragForPointer = (event: PointerEvent): SliderDrag | undefined => {
+    const current = drag;
+
+    if (current?.id !== event.pointerId) {
+      return;
+    }
+
+    if (!canInteract()) {
+      cancel();
+
+      return;
+    }
+
+    return current;
+  };
+
+  const updateDrag = (event: PointerEvent): void => {
+    const pointer = dragForPointer(event);
+
+    if (pointer) {
+      movePointer(event, pointer.offset);
+    }
+  };
+
+  const finishDrag = (event: PointerEvent): void => {
+    const pointer = dragForPointer(event);
+
+    if (!pointer) {
+      return;
+    }
+
+    const release = (): void => {
+      if (drag === pointer) {
+        cancel();
+      }
+    };
+
+    withCleanupOnError(
+      () => movePointer(event, pointer.offset),
+      release,
+      'The final slider update and pointer release both failed.',
+    );
+    release();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !canInteract() ||
+      event.target !== element
+    ) {
+      return;
+    }
+
+    const next = range.valueForKey(event.key, options.value.get());
+
+    if (next === undefined) {
+      return;
+    }
+
+    event.preventDefault();
+    cancel();
+
+    if (canInteract()) {
+      options.value.set(next);
+    }
   };
 
   const updateDisabled = (): void => {
@@ -143,83 +262,12 @@ export const bindSlider = (
       trackElement.style.setProperty('touch-action', horizontal ? 'pan-y' : 'pan-x');
       stops.push(
         thumb.onPropertyChanged('Disabled', updateDisabled),
-        track.on('pointerdown', (event) => {
-          const target = event.target as Element;
-          const interactive = target.closest(
-            'button, a, input, textarea, select, [contenteditable]',
-          );
-
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            thumb.Disabled ||
-            drag ||
-            (interactive && interactive !== element)
-          ) {
-            return;
-          }
-
-          event.preventDefault();
-          thumb.focus({ preventScroll: true });
-
-          if (disposed || thumb.Disabled || drag) {
-            return;
-          }
-
-          thumb.setPointerCapture(event.pointerId);
-
-          const grabbedThumb = element.contains(target);
-          let offset = 0;
-
-          if (grabbedThumb) {
-            const bounds = element.getBoundingClientRect();
-            offset = horizontal
-              ? event.clientX - (bounds.left + bounds.width / 2)
-              : event.clientY - (bounds.top + bounds.height / 2);
-          }
-
-          drag = { id: event.pointerId, offset };
-
-          if (!grabbedThumb) {
-            movePointer(event);
-          }
-        }),
-        thumb.on('pointermove', (event) => {
-          if (drag?.id === event.pointerId) {
-            movePointer(event);
-          }
-        }),
-        thumb.on('pointerup', (event) => {
-          if (drag?.id === event.pointerId) {
-            movePointer(event);
-            cancel();
-          }
-        }),
+        track.on('pointerdown', startDrag),
+        thumb.on('pointermove', updateDrag),
+        thumb.on('pointerup', finishDrag),
         thumb.on('pointercancel', cancelPointer),
         thumb.on('lostpointercapture', cancelPointer),
-        thumb.on('keydown', (event) => {
-          if (
-            event.defaultPrevented ||
-            event.isComposing ||
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            thumb.Disabled ||
-            event.target !== element
-          ) {
-            return;
-          }
-
-          const next = range.valueForKey(event.key, options.value.get());
-
-          if (next === undefined) {
-            return;
-          }
-
-          event.preventDefault();
-          cancel();
-          options.value.set(next);
-        }),
+        thumb.on('keydown', handleKeyDown),
       );
 
       const controller = createRealmAbortController(element);

@@ -184,6 +184,26 @@ test('vertical sliders increase upwards and keep their geometry after resizing',
   await expect(slider).toHaveAttribute('aria-valuenow', '100');
 });
 
+test('a slider leaves a nested native control interactive across an open shadow root', async ({
+  page,
+}) => {
+  const slider = page.getByRole('slider', { name: 'Volume' });
+  await slider.evaluate((thumb) => {
+    const host = thumb.parentElement!.appendChild(document.createElement('div'));
+    Object.assign(host.style, { position: 'absolute', left: '100px', top: '0', width: '90px' });
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    const input = shadow.appendChild(document.createElement('input'));
+    input.setAttribute('aria-label', 'Volume notes');
+    input.style.width = '80px';
+  });
+
+  const input = page.getByRole('textbox', { name: 'Volume notes' });
+  await input.click();
+  await expect(input).toBeFocused();
+  await expect(slider).toHaveAttribute('aria-valuenow', '25');
+});
+
 test('tabs skip disabled controls, wrap selection, preserve drafts, and expose panel relationships', async ({
   page,
 }) => {
@@ -249,14 +269,31 @@ for (const scope of ['document', 'shadow root']) {
 
 test('cancelling a drag releases capture and stops subsequent movement', async ({ page }) => {
   const slider = page.getByRole('slider', { name: 'Volume' });
+  await slider.evaluate((thumb: HTMLElement) => {
+    thumb.addEventListener(
+      'pointerdown',
+      (event) => {
+        thumb.dataset.testPointer = String(event.pointerId);
+      },
+      { once: true },
+    );
+  });
+
   const bounds = (await slider.boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
   await page.mouse.move(140, 100);
   await expect(slider).toHaveAttribute('aria-valuenow', '50');
-  await slider.evaluate((node: HTMLElement) => {
-    node.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, bubbles: true }));
+
+  const capture = await slider.evaluate((thumb: HTMLElement) => {
+    const pointerId = Number(thumb.dataset.testPointer);
+    const before = thumb.hasPointerCapture(pointerId);
+    thumb.dispatchEvent(new PointerEvent('pointercancel', { pointerId, bubbles: true }));
+
+    return { before, after: thumb.hasPointerCapture(pointerId) };
   });
+  expect(capture).toEqual({ before: true, after: false });
+
   await page.mouse.move(240, 100);
   await page.mouse.up();
   await expect(slider).toHaveAttribute('aria-valuenow', '50');
