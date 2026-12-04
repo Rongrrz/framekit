@@ -71,8 +71,10 @@ export function solveSpring(
   }
 
   const displacement = value - goal;
-  const angularFrequency = Math.sqrt(options.tension / options.mass);
-  const dampingRatio = options.friction / (2 * Math.sqrt(options.mass * options.tension));
+  const massRoot = Math.sqrt(options.mass);
+  const tensionRoot = Math.sqrt(options.tension);
+  const angularFrequency = tensionRoot / massRoot;
+  const dampingRatio = options.friction / (massRoot * tensionRoot) / 2;
 
   // Underdamped springs oscillate while their amplitude decays.
   if (dampingRatio < 1 - dampingRatioTolerance) {
@@ -100,16 +102,16 @@ export function solveSpring(
 
   // Overdamped springs return without oscillating as two exponential terms.
   if (dampingRatio > 1 + dampingRatioTolerance) {
-    const root = Math.sqrt(dampingRatio ** 2 - 1);
-    const firstRate = -angularFrequency * (dampingRatio - root);
-    const secondRate = -angularFrequency * (dampingRatio + root);
-    const firstCoefficient = (velocity - secondRate * displacement) / (firstRate - secondRate);
-    const secondCoefficient = displacement - firstCoefficient;
-    const firstDecay = Math.exp(firstRate * deltaTime);
-    const secondDecay = Math.exp(secondRate * deltaTime);
-    solution.value = goal + firstCoefficient * firstDecay + secondCoefficient * secondDecay;
-    solution.velocity =
-      firstRate * firstCoefficient * firstDecay + secondRate * secondCoefficient * secondDecay;
+    const rootSum = 1 + Math.sqrt(1 - (1 / dampingRatio) ** 2);
+    // Use reciprocal roots so the slow rate survives heavy damping.
+    const slowRate = -angularFrequency / dampingRatio / rootSum;
+    const fastRate = -angularFrequency * dampingRatio * rootSum;
+    const fastCoefficient = (velocity - slowRate * displacement) / (fastRate - slowRate);
+    const slowTerm = (displacement - fastCoefficient) * Math.exp(slowRate * deltaTime);
+    const fastTerm = fastCoefficient * Math.exp(fastRate * deltaTime);
+
+    solution.value = goal + slowTerm + fastTerm;
+    solution.velocity = slowRate * slowTerm + fastRate * fastTerm;
 
     return solution;
   }

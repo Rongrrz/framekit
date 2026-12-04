@@ -19,6 +19,45 @@ const { advance, settle } = setupAnimationClock();
 const trackNode = destroyNodesAfterEach();
 
 describe('spring animations', () => {
+  it('preserves the same motion when all physical coefficients are scaled together', () => {
+    const frame = trackNode(createFrame());
+    const reference = trackNode(createFrame());
+    const scale = 1e200;
+    spring(frame, { Rotation: 100 }, { mass: scale, tension: 170 * scale, friction: 26 * scale });
+    spring(reference, { Rotation: 100 });
+
+    advance(100);
+
+    expect(frame.Rotation).toBeCloseTo(reference.Rotation, 8);
+  });
+
+  it('keeps making progress under heavy damping', () => {
+    const frame = trackNode(createFrame());
+    spring(frame, { Rotation: 100 }, { friction: 1e12 });
+
+    advance(1e12);
+
+    expect(frame.Rotation).toBeCloseTo(100 * (1 - Math.exp(-0.17)), 6);
+  });
+
+  it('releases a spring whose motion exceeds the finite numeric range', () => {
+    const largest = Number.MAX_VALUE;
+    const frame = trackNode(createFrame({ Position: udim2FromOffset(largest, 0) }));
+    const other = trackNode(createFrame());
+    const animation = spring(frame, { Position: udim2FromOffset(-largest, 0) });
+    spring(other, { Rotation: 90 });
+
+    expect(() => advance()).toThrow(/finite/i);
+    expect(animation.isAnimating()).toBe(false);
+    expect(other.Rotation).toBeGreaterThan(0);
+
+    frame.Position = udim2FromOffset(0, 0);
+    spring(frame, { Position: udim2FromOffset(100, 0) });
+    settle();
+    expect(frame.Position.X.Offset).toBe(100);
+    expect(other.Rotation).toBe(90);
+  });
+
   it('starts from the value written during the previous tween’s cancellation', () => {
     const frame = trackNode(createFrame({ Rotation: 0 }));
     const reference = trackNode(createFrame({ Rotation: 90 }));

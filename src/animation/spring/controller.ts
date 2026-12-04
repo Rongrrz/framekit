@@ -179,18 +179,18 @@ export function createSpringBinding<Properties extends InstanceProperties>(
 
     settledProperties.clear();
 
-    for (const [property, springState] of springsByProperty) {
-      if (advancePropertySpring(springState, timestampMs, springSolution)) {
-        settledProperties.set(property, springState.goalComponents);
+    try {
+      for (const [property, springState] of springsByProperty) {
+        if (advancePropertySpring(springState, timestampMs, springSolution)) {
+          settledProperties.set(property, springState.goalComponents);
+        }
+
+        animationPatch[property] = composeAnimationValue(
+          springState.kind,
+          springState.currentComponents,
+        ) as Properties[keyof Properties];
       }
 
-      animationPatch[property] = composeAnimationValue(
-        springState.kind,
-        springState.currentComponents,
-      ) as Properties[keyof Properties];
-    }
-
-    try {
       runner.apply(animationPatch);
     } catch (error) {
       stopAllProperties();
@@ -255,6 +255,10 @@ function advancePropertySpring(
       state.options,
       solution,
     );
+
+    if (!Number.isFinite(next.value) || !Number.isFinite(next.velocity)) {
+      throw new RangeError('Spring motion exceeded the finite numeric range.');
+    }
 
     state.currentComponents[index] = next.value;
     state.velocityComponents[index] = next.velocity;
