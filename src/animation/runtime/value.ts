@@ -72,9 +72,19 @@ export function interpolateAnimationValue(
   goal: DecomposedAnimationValue,
   alpha: number,
 ): number | Color3 | Vector2 | UDim | UDim2 {
+  if (alpha === 0 || alpha === 1) {
+    return composeAnimationValue(start.kind, (alpha === 0 ? start : goal).components);
+  }
+
   return composeAnimationValue(
     start.kind,
-    start.components.map((value, index) => value + (goal.components[index]! - value) * alpha),
+    start.components.map((from, index) => {
+      const to = goal.components[index]!;
+      const interpolated = from + (to - from) * alpha;
+
+      // Weight the endpoints directly when the intermediate arithmetic overflows.
+      return Number.isFinite(interpolated) ? interpolated : from * (1 - alpha) + to * alpha;
+    }),
   );
 }
 

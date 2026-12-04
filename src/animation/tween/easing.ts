@@ -44,6 +44,10 @@ export function assertEasingDirection(value: unknown): asserts value is EasingDi
 export function ease(alpha: number, style: EasingStyle, direction: EasingDirection): number {
   const clampedAlpha = Math.min(1, Math.max(0, alpha));
 
+  if (clampedAlpha === 0 || clampedAlpha === 1) {
+    return clampedAlpha;
+  }
+
   if (direction === 'In') {
     return easeIn(clampedAlpha, style);
   }

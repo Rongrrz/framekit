@@ -150,6 +150,41 @@ describe('tweens', () => {
     expect(frame.Position).toEqual(udim2FromOffset(100, 50));
   });
 
+  it.each([
+    { from: 0, style: 'Sine' },
+    { from: 1e16, style: 'Linear' },
+  ] as const)('finishes $style playback at the exact goal from $from', ({ from, style }) => {
+    const frame = trackNode(createFrame({ Rotation: from }));
+    const tween = createTween(
+      frame,
+      { Duration: 0.1, EasingStyle: style, EasingDirection: 'In' },
+      { Rotation: 1 },
+    );
+
+    tween.play();
+    advance(100);
+
+    expect(tween.playbackState()).toBe('Completed');
+    expect(frame.Rotation).toBe(1);
+  });
+
+  it('interpolates finite endpoints even when their distance would overflow', () => {
+    const largest = Number.MAX_VALUE;
+    const frame = trackNode(createFrame({ Rotation: largest }));
+    const tween = createTween(
+      frame,
+      { Duration: 1, EasingStyle: 'Linear' },
+      { Rotation: -largest },
+    );
+
+    tween.play();
+    advance(500);
+    expect(frame.Rotation).toBe(0);
+    advance(500);
+    expect(frame.Rotation).toBe(-largest);
+    expect(tween.playbackState()).toBe('Completed');
+  });
+
   it('keeps playback restarted by an observer on the old completion frame', () => {
     const frame = trackNode(createFrame({ Rotation: 0 }));
     const tween = createTween(frame, { Duration: 1, EasingStyle: 'Linear' }, { Rotation: 90 });
