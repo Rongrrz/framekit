@@ -3,7 +3,56 @@ import * as lifecycle from '#internal/runtime/systems/lifecycle.js';
 import { getNodeProperty, setNodeProperties } from '#internal/runtime/systems/properties.js';
 import { vector2, type Vector2 } from '#values/vector2.js';
 
-import type { ScrollingFrame } from '../scrolling-frame.js';
+import type { ScrollingFrame, ScrollingFrameProperties } from '../scrolling-frame.js';
+
+export type ScrollAxis = keyof Vector2;
+
+/** Controls both native overflow and keyboard routing for a scrolling axis. */
+export function allowsUserScroll(
+  properties: Pick<ScrollingFrameProperties, 'ScrollingEnabled' | 'ScrollingDirection'>,
+  axis: ScrollAxis,
+): boolean {
+  return (
+    properties.ScrollingEnabled &&
+    (properties.ScrollingDirection === axis || properties.ScrollingDirection === 'XY')
+  );
+}
+
+/** Reads the live offset, including native movements whose scroll event has yet to fire. */
+export const readCanvasPosition = (element: HTMLElement): Vector2 =>
+  vector2(element.scrollLeft, element.scrollTop);
+
+/** Reads the magnitude of the canvas's scrollable range along an axis. */
+export function readCanvasExtent(element: HTMLElement, axis: ScrollAxis): number {
+  const extent =
+    axis === 'X'
+      ? element.scrollWidth - element.clientWidth
+      : element.scrollHeight - element.clientHeight;
+
+  return Math.max(0, extent);
+}
+
+/** Resolves a step within the native range, leaving animation ownership intact at the edge. */
+export function getClampedCanvasDestination(
+  element: HTMLElement,
+  axis: ScrollAxis,
+  delta: number,
+): Vector2 | undefined {
+  const current = readCanvasPosition(element);
+  const extent = readCanvasExtent(element, axis);
+  const isRtl =
+    axis === 'X' &&
+    element.ownerDocument.defaultView?.getComputedStyle(element).direction === 'rtl';
+
+  // The browser's horizontal origin is on the right in RTL, so moving left uses negative offsets.
+  const min = isRtl ? -extent : 0;
+  const max = isRtl ? 0 : extent;
+  const next = Math.max(min, Math.min(max, current[axis] + delta));
+
+  if (next !== current[axis]) {
+    return axis === 'X' ? vector2(next, current.Y) : vector2(current.X, next);
+  }
+}
 
 /** Writes a canvas offset and reports any rounding or clamping applied by the browser. */
 export const renderCanvasPosition = (
@@ -41,9 +90,6 @@ export const connectCanvasScrolling = (node: ScrollingFrame): void => {
 
   lifecycle.onDestroy(node, () => listeners.abort());
 };
-
-const readCanvasPosition = (element: HTMLElement): Vector2 =>
-  vector2(element.scrollLeft, element.scrollTop);
 
 const writeCanvasPosition = (element: HTMLElement, position: Vector2): void => {
   if (typeof element.scrollTo === 'function') {

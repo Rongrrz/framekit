@@ -1,10 +1,12 @@
 import { createRealmAbortController, getEventOrigin } from '#internal/dom/environment.js';
 import * as lifecycle from '#internal/runtime/systems/lifecycle.js';
-import { vector2 } from '#values/vector2.js';
 
 import type { ScrollingFrame } from '../scrolling-frame.js';
-
-type ScrollAxis = 'X' | 'Y';
+import {
+  allowsUserScroll,
+  getClampedCanvasDestination,
+  type ScrollAxis,
+} from './canvas-scrolling.js';
 
 type KeyboardScrollIntent = Readonly<{
   axis: ScrollAxis;
@@ -39,7 +41,7 @@ const handleKeyboardScroll = (node: ScrollingFrame, event: KeyboardEvent): void 
     return;
   }
 
-  const target = acceptsScrollAxis(node, intent.axis)
+  const target = allowsUserScroll(node, intent.axis)
     ? node
     : findScrollingAncestor(node, intent.axis);
 
@@ -50,20 +52,11 @@ const handleKeyboardScroll = (node: ScrollingFrame, event: KeyboardEvent): void 
   const element = target.unsafeElement;
   const { axis, direction } = intent;
   const distance = intent.distance === 'Line' ? 40 : element.clientHeight;
-  const isRtl =
-    axis === 'X' &&
-    element.ownerDocument.defaultView?.getComputedStyle(element).direction === 'rtl';
-  const extent = target.MaxCanvasPosition[axis];
-  // The browser's horizontal origin is on the right in RTL, so moving left uses negative offsets.
-  const min = isRtl ? -extent : 0;
-  const max = isRtl ? 0 : extent;
+  const destination = getClampedCanvasDestination(element, axis, direction * distance);
   event.preventDefault();
-  const current = target.CanvasPosition;
-  const next = Math.max(min, Math.min(max, current[axis] + direction * distance));
 
-  // A key at a scroll boundary must not cancel a running CanvasPosition animation.
-  if (next !== current[axis]) {
-    target.scrollTo(axis === 'X' ? vector2(next, current.Y) : vector2(current.X, next));
+  if (destination) {
+    target.scrollTo(destination);
   }
 };
 
@@ -93,18 +86,10 @@ const findScrollingAncestor = (
   axis: ScrollAxis,
 ): ScrollingFrame | undefined => {
   for (let ancestor = node.Parent; ancestor; ancestor = ancestor.Parent) {
-    if (ancestor.isA('ScrollingFrame') && acceptsScrollAxis(ancestor, axis)) {
+    if (ancestor.isA('ScrollingFrame') && allowsUserScroll(ancestor, axis)) {
       return ancestor;
     }
   }
 
   return undefined;
-};
-
-const acceptsScrollAxis = (node: ScrollingFrame, axis: ScrollAxis): boolean => {
-  if (!node.ScrollingEnabled) {
-    return false;
-  }
-
-  return node.ScrollingDirection === axis || node.ScrollingDirection === 'XY';
 };

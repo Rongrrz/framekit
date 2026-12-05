@@ -161,6 +161,38 @@ test('writes CanvasPosition immediately when host CSS enables smooth scrolling',
   });
 });
 
+test('relative scrolling uses the native offset before its scroll event fires', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const { createScreenGui, createScrollingFrame, udim2FromOffset, vector2 } = window.framekit;
+    const gui = createScreenGui();
+    const viewport = createScrollingFrame({
+      Size: udim2FromOffset(200, 120),
+      CanvasSize: udim2FromOffset(400, 600),
+    });
+    viewport.Parent = gui;
+    gui.mount('#root');
+
+    const element = viewport.unsafeElement;
+    element.scrollTo({ left: 25, top: 90, behavior: 'instant' });
+    viewport.scrollBy(vector2(5, 30));
+    const afterScrollBy = viewport.CanvasPosition;
+
+    element.scrollTo({ left: 75, top: 170, behavior: 'instant' });
+    const key = new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true });
+    element.dispatchEvent(key);
+
+    return { afterScrollBy, afterKey: viewport.CanvasPosition, handled: key.defaultPrevented };
+  });
+
+  expect(result).toEqual({
+    afterScrollBy: { X: 30, Y: 120 },
+    afterKey: { X: 75, Y: 210 },
+    handled: true,
+  });
+});
+
 test('a scrolling frame leaves arrow keys with an editor inside its shadow root', async ({
   page,
 }) => {

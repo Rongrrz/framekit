@@ -20,7 +20,13 @@ import {
   createGuiObjectNode,
   type GuiObjectProperties,
 } from './gui-object.js';
-import { connectCanvasScrolling, renderCanvasPosition } from './scrolling-frame/canvas-position.js';
+import {
+  allowsUserScroll,
+  connectCanvasScrolling,
+  readCanvasExtent,
+  readCanvasPosition,
+  renderCanvasPosition,
+} from './scrolling-frame/canvas-scrolling.js';
 import { connectKeyboardScrolling } from './scrolling-frame/keyboard.js';
 
 /** Axes on which a scrolling frame accepts native scrolling. */
@@ -94,7 +100,7 @@ const scrollingFrameMethodTable = {
     getActiveNodeState(this);
     assertVector2(offset, 'offset');
 
-    const position = this.CanvasPosition;
+    const position = readCanvasPosition(this.unsafeElement);
     this.CanvasPosition = vector2(position.X + offset.X, position.Y + offset.Y);
   },
 };
@@ -111,10 +117,9 @@ Object.defineProperties(scrollingFrameMethodTable, {
     get(this: ScrollingFrame): Vector2 {
       getActiveNodeState(this);
 
-      return vector2(
-        Math.max(0, this.unsafeElement.scrollWidth - this.unsafeElement.clientWidth),
-        Math.max(0, this.unsafeElement.scrollHeight - this.unsafeElement.clientHeight),
-      );
+      const element = this.unsafeElement;
+
+      return vector2(readCanvasExtent(element, 'X'), readCanvasExtent(element, 'Y'));
     },
   },
 });
@@ -169,25 +174,13 @@ export function createScrollingFrame(
         changedProperties.has('ScrollingDirection') ||
         changedProperties.has('ScrollingEnabled')
       ) {
-        const scrollX =
-          properties.ScrollingDirection === 'X' || properties.ScrollingDirection === 'XY';
+        const scrollX = allowsUserScroll(properties, 'X');
+        const scrollY = allowsUserScroll(properties, 'Y');
 
-        const scrollY =
-          properties.ScrollingDirection === 'Y' || properties.ScrollingDirection === 'XY';
-
-        setStyle(element, 'overflow-x', properties.ScrollingEnabled && scrollX ? 'auto' : 'hidden');
-        setStyle(element, 'overflow-y', properties.ScrollingEnabled && scrollY ? 'auto' : 'hidden');
-        setStyle(
-          element,
-          'overscroll-behavior-x',
-          properties.ScrollingEnabled && scrollX ? 'none' : 'auto',
-        );
-
-        setStyle(
-          element,
-          'overscroll-behavior-y',
-          properties.ScrollingEnabled && scrollY ? 'none' : 'auto',
-        );
+        setStyle(element, 'overflow-x', scrollX ? 'auto' : 'hidden');
+        setStyle(element, 'overflow-y', scrollY ? 'auto' : 'hidden');
+        setStyle(element, 'overscroll-behavior-x', scrollX ? 'none' : 'auto');
+        setStyle(element, 'overscroll-behavior-y', scrollY ? 'none' : 'auto');
       }
 
       if (changedProperties.has('ScrollBarThickness')) {
