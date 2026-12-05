@@ -3,7 +3,7 @@ import { throwCollectedErrors } from '#internal/errors.js';
 import type { GuiElement } from '../node/gui-node.js';
 import type { Instance } from '../node/instance.js';
 import { getActiveNodeState, getChildren, getNodeState } from '../node/registry.js';
-import { unlinkNodeFromParent } from './hierarchy/mutation.js';
+import { unlinkNodeFromParent } from './hierarchy/links.js';
 import { releaseLayout } from './layout-rendering.js';
 import * as rendering from './rendering.js';
 
@@ -16,7 +16,7 @@ export function destroy(node: Instance): void {
   }
 
   const rootElement = state.kind === 'gui' ? (node as GuiElement).unsafeElement : undefined;
-  const previousParent = unlinkNodeFromParent(node, state);
+  const previous = unlinkNodeFromParent(node, state);
   const pending = [node];
   const subtree: Instance[] = [];
 
@@ -46,9 +46,9 @@ export function destroy(node: Instance): void {
 
   const errors: unknown[] = [];
 
-  if (previousParent) {
+  if (previous) {
     try {
-      rendering.renderRemovedChild(previousParent, node);
+      rendering.renderRemovedChild(previous.parent, node);
     } catch (error) {
       errors.push(error);
     }

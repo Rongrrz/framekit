@@ -1,16 +1,15 @@
 import { removeElement } from '#internal/dom/placement.js';
 
 import type { Instance } from '../../node/instance.js';
-import { getModifierTarget, type Modifier } from '../../node/modifier-types.js';
+import { getModifierTarget } from '../../node/modifier-types.js';
 import {
   getActiveNodeState,
-  getChildren,
   getNodeState,
   isGuiNode,
   isModifierState,
-  type NodeState,
 } from '../../node/registry.js';
 import * as rendering from '../rendering.js';
+import { linkNodeToParent, unlinkNodeFromParent } from './links.js';
 import { placeChildElement } from './placement.js';
 
 /** Reparents a node, or detaches it when `newParent` is undefined. */
@@ -20,31 +19,6 @@ export const setParent = (node: Instance, newParent: Instance | undefined): void
   } else {
     detach(node);
   }
-};
-
-/** Removes a node from the authoritative hierarchy state and returns its previous parent. */
-export const unlinkNodeFromParent = (node: Instance, state: NodeState): Instance | undefined => {
-  const previousParent = state.parent;
-
-  if (!previousParent) {
-    return undefined;
-  }
-
-  const parentState = getNodeState(previousParent);
-  const siblings = getChildren(parentState);
-  const index = siblings.indexOf(node);
-
-  if (index >= 0) {
-    siblings.splice(index, 1);
-  }
-
-  if (isModifierState(state) && parentState.kind === 'gui') {
-    parentState.modifiers.delete(state.className);
-  }
-
-  state.parent = undefined;
-
-  return previousParent;
 };
 
 const append = (parent: Instance, child: Instance): void => {
@@ -80,7 +54,7 @@ const append = (parent: Instance, child: Instance): void => {
   }
 
   if (childState.parent === parent) {
-    placeChildElement(parent, parentState, child, getChildren(parentState).indexOf(child));
+    placeChildElement(parent, parentState, child, parentState.children.indexOf(child));
 
     return;
   }
@@ -98,19 +72,13 @@ const append = (parent: Instance, child: Instance): void => {
     throw new Error(`${parentState.properties.Name} already has a layout modifier.`);
   }
 
-  const previousParent = childState.parent;
-
-  const previousIndex = previousParent
-    ? getChildren(getNodeState(previousParent)).indexOf(child)
-    : -1;
+  const previous = unlinkNodeFromParent(child, childState);
 
   try {
-    unlinkNodeFromParent(child, childState);
-
     const insertionIndex = linkNodeToParent(parent, parentState, child, childState);
 
-    if (previousParent) {
-      rendering.renderRemovedChild(previousParent, child);
+    if (previous) {
+      rendering.renderRemovedChild(previous.parent, child);
     }
 
     if (childState.parent === parent) {
@@ -132,27 +100,17 @@ const append = (parent: Instance, child: Instance): void => {
     }
 
     if (
-      previousParent &&
+      previous &&
       !childState.parent &&
       !childState.destroyed &&
-      !getNodeState(previousParent).destroyed
+      !previous.parentState.destroyed
     ) {
-      const previousParentState = getNodeState(previousParent);
-
-      const restoredIndex = linkNodeToParent(
-        previousParent,
-        previousParentState,
-        child,
-        childState,
-        previousIndex,
-      );
-
-      placeChildElement(previousParent, previousParentState, child, restoredIndex);
+      linkNodeToParent(previous.parent, previous.parentState, child, childState, previous.index);
     }
 
     restoreRendering(
       parent,
-      previousParent,
+      previous?.parent,
       error,
       'Appending the node failed, and rendering could not be fully restored.',
     );
@@ -166,38 +124,26 @@ const detach = (node: Instance): void => {
     return;
   }
 
-  const previousParent = state.parent;
+  const previous = unlinkNodeFromParent(node, state);
 
-  if (!previousParent) {
+  if (!previous) {
     return;
   }
 
-  const previousParentState = getNodeState(previousParent);
-  const previousIndex = getChildren(previousParentState).indexOf(node);
-
   try {
-    unlinkNodeFromParent(node, state);
-    rendering.renderRemovedChild(previousParent, node);
+    rendering.renderRemovedChild(previous.parent, node);
 
     if (isGuiNode(node)) {
       removeElement(node.unsafeElement, () => !state.parent && !state.destroyed);
     }
   } catch (error) {
-    if (state.destroyed || state.parent) {
+    if (state.destroyed || state.parent || previous.parentState.destroyed) {
       throw error;
     }
 
-    const restoredIndex = linkNodeToParent(
-      previousParent,
-      previousParentState,
-      node,
-      state,
-      previousIndex,
-    );
-
-    placeChildElement(previousParent, previousParentState, node, restoredIndex);
+    linkNodeToParent(previous.parent, previous.parentState, node, state, previous.index);
     restoreRendering(
-      previousParent,
+      previous.parent,
       undefined,
       error,
       'Detaching the node failed, and rendering could not be fully restored.',
@@ -234,31 +180,6 @@ const isAncestor = (candidate: Instance, node: Instance): boolean => {
   return false;
 };
 
-const linkNodeToParent = (
-  parent: Instance,
-  parentState: NodeState,
-  child: Instance,
-  childState: NodeState,
-  index = getChildren(parentState).length,
-): number => {
-  childState.parent = parent;
-
-  const siblings = getChildren(parentState);
-  const insertionIndex = Math.max(0, Math.min(index, siblings.length));
-
-  if (insertionIndex === siblings.length) {
-    siblings.push(child);
-  } else {
-    siblings.splice(insertionIndex, 0, child);
-  }
-
-  if (isModifierState(childState) && parentState.kind === 'gui') {
-    parentState.modifiers.set(childState.className, child as Modifier);
-  }
-
-  return insertionIndex;
-};
-
 /** Reorders the exact set of direct children in one hierarchy and layout transaction. */
 export const reorderChildren = (parent: Instance, orderedChildren: readonly Instance[]): void => {
   const state = getActiveNodeState(parent);
@@ -269,25 +190,27 @@ export const reorderChildren = (parent: Instance, orderedChildren: readonly Inst
 
   const previous = state.children;
   const next = [...orderedChildren];
-  const existing = new Set(previous);
+  const remaining = new Set(previous);
 
-  if (
-    next.length !== previous.length ||
-    new Set(next).size !== next.length ||
-    next.some((child) => !existing.has(child))
-  ) {
+  if (next.length !== previous.length || next.some((child) => !remaining.delete(child))) {
     throw new TypeError('Expected every direct child exactly once.');
   }
 
-  if (next.every((child, index) => child === previous[index])) {
+  if (hasSameOrder(previous, next)) {
     return;
   }
 
-  state.children = next;
+  const appliedOrder = [...next];
+  state.children = appliedOrder;
 
   try {
     rendering.renderDerivedStyles(parent);
   } catch (error) {
+    // Focus callbacks may have already committed a newer order or changed membership.
+    if (state.children !== appliedOrder || !hasSameOrder(appliedOrder, next)) {
+      throw error;
+    }
+
     state.children = previous;
     restoreRendering(
       parent,
@@ -297,3 +220,7 @@ export const reorderChildren = (parent: Instance, orderedChildren: readonly Inst
     );
   }
 };
+
+function hasSameOrder(left: readonly Instance[], right: readonly Instance[]): boolean {
+  return left.length === right.length && left.every((child, index) => child === right[index]);
+}
