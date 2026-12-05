@@ -1,4 +1,4 @@
-import { runCleanups, throwCollectedErrors, withCleanupOnError } from '#internal/errors.js';
+import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
 import type { Unsubscribe } from '#state/signal.js';
@@ -33,35 +33,60 @@ export const bindOwnedChildren = <Item, Node extends GuiElement>(
   options: KeyedChildrenOptions<Item, Node>,
   initialize?: (node: Node, item: Item) => void,
 ): Unsubscribe => {
-  let views = new Map<string | number, Node>();
-  let disposed = false;
+  let views: Map<string | number, Node> | undefined = new Map();
   let stopWatching: Unsubscribe = () => undefined;
 
+  // Ownership starts before initialization and lasts through retirement, independently of keys.
+  const ownedViews = new Set<Instance>();
+
+  const releaseViews = (nodes: Iterable<Instance>): void => {
+    runCleanups(
+      Array.from(nodes, (node) => () => {
+        if (ownedViews.delete(node)) {
+          node.destroy();
+        }
+      }),
+      'Multiple keyed child cleanups failed.',
+    );
+  };
+
   const dispose = (): void => {
-    if (disposed) {
+    if (!views) {
       return;
     }
 
-    disposed = true;
+    const ownedInOrder = new Set<Instance>([...views.values(), ...ownedViews]);
+    views = undefined;
 
-    const owned = [...views.values()];
-    views.clear();
     runCleanups(
-      [unregisterDestroy, stopWatching, () => destroyViews(owned)],
+      [unregisterDestroy, stopWatching, () => releaseViews(ownedInOrder)],
       'Multiple keyed children cleanups failed.',
     );
   };
 
   const unregisterDestroy = parent.onDestroy(dispose);
 
+  const createOwnedView = (item: Item): Node => {
+    // Destruction clears Parent links while the caller's factory is still running.
+    const previousAncestors = collectAncestors(parent);
+    const node = options.create(item);
+    const ancestors = parent.isDestroyed() ? previousAncestors : collectAncestors(parent);
+    validateChildView(node, ownedViews, ancestors);
+    ownedViews.add(node);
+
+    return node;
+  };
+
   const reconcile = (items: readonly Item[]): void => {
-    if (disposed) {
+    const previous = views;
+
+    if (!previous) {
       return;
     }
 
     const keys = items.map(options.key);
 
-    if (disposed) {
+    if (!views) {
       return;
     }
 
@@ -71,69 +96,66 @@ export const bindOwnedChildren = <Item, Node extends GuiElement>(
 
     const next = new Map<string | number, Node>();
     const created: Node[] = [];
-    const identities = new Set(views.values());
 
-    try {
-      for (const [index, item] of items.entries()) {
-        const key = keys[index]!;
-        const retained = views.get(key);
-        let node: Node;
+    withCleanupOnError(
+      () => {
+        for (const [index, item] of items.entries()) {
+          const key = keys[index]!;
+          const retained = previous.get(key);
+          const node = retained ?? createOwnedView(item);
 
-        if (retained) {
-          node = retained;
+          if (retained) {
+            if (node.isDestroyed() || node.Parent !== parent) {
+              throw new Error('A keyed child was destroyed or reparented outside its binding.');
+            }
+          } else {
+            created.push(node);
 
-          if (node.isDestroyed() || node.Parent !== parent) {
-            throw new Error('A keyed child was destroyed or reparented outside its binding.');
-          }
-        } else {
-          // Destruction clears Parent links while the caller's factory is still running.
-          const previousAncestors = collectAncestors(parent);
-          node = options.create(item);
-          const ancestors = parent.isDestroyed() ? previousAncestors : collectAncestors(parent);
-          validateChildView(node, identities, ancestors);
-          created.push(node);
-          identities.add(node);
+            if (!views) {
+              releaseViews([node]);
 
-          if (!disposed) {
+              return;
+            }
+
             initialize?.(node, item);
           }
-        }
 
-        if (!disposed) {
+          if (!views) {
+            return;
+          }
+
           next.set(key, node);
           options.update?.(node, item, index);
+
+          if (!views) {
+            return;
+          }
         }
 
-        if (disposed) {
-          destroyViews(created.splice(0));
+        for (const node of created) {
+          node.Parent = parent;
 
+          if (!views) {
+            return;
+          }
+        }
+
+        const unmanaged = parent.getChildren().filter((child) => !ownedViews.has(child));
+        const removed = [...previous].filter(([key]) => !next.has(key)).map(([, node]) => node);
+        parent.reorderChildren([...unmanaged, ...next.values(), ...removed]);
+
+        if (!views) {
           return;
         }
-      }
 
-      for (const node of created) {
-        node.Parent = parent;
-      }
-
-      const unmanaged = parent.getChildren().filter((child) => !identities.has(child as Node));
-      const removed = [...views].filter(([key]) => !next.has(key)).map(([, node]) => node);
-      parent.reorderChildren([...unmanaged, ...next.values(), ...removed]);
-      views = next;
-      // The authoritative map changes first so teardown callbacks see the committed list.
-      destroyViews(removed);
-    } catch (error) {
-      const errors = [error];
-
-      try {
-        if (views !== next) {
-          destroyViews(created);
-        }
-      } catch (cleanupError) {
-        errors.push(cleanupError);
-      }
-
-      throwCollectedErrors(errors, 'Keyed children update and cleanup failed.');
-    }
+        // Commit before release so teardown callbacks see the new keyed list.
+        views = next;
+        created.length = 0;
+        releaseViews(removed);
+      },
+      () => releaseViews(created),
+      'Keyed children update and cleanup failed.',
+    );
   };
 
   const update = serializeLatestUpdate(reconcile, 'Multiple keyed children updates failed.');
@@ -142,7 +164,7 @@ export const bindOwnedChildren = <Item, Node extends GuiElement>(
     () => {
       stopWatching = watchCurrentValue(parent, source, update);
 
-      if (disposed) {
+      if (!views) {
         stopWatching();
       }
 
@@ -155,7 +177,7 @@ export const bindOwnedChildren = <Item, Node extends GuiElement>(
 
 const validateChildView = (
   node: GuiElement,
-  existing: ReadonlySet<GuiElement>,
+  existing: ReadonlySet<Instance>,
   ancestors: readonly Instance[],
 ): void => {
   if (node.isDestroyed() || node.Parent || existing.has(node)) {
@@ -175,11 +197,4 @@ const collectAncestors = (node: Instance): Instance[] => {
   }
 
   return ancestors;
-};
-
-const destroyViews = (nodes: readonly GuiElement[]): void => {
-  runCleanups(
-    nodes.map((node) => () => node.destroy()),
-    'Multiple keyed child cleanups failed.',
-  );
 };

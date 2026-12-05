@@ -704,6 +704,65 @@ test('reordering leaves a sibling destroyed by a focus callback detached', async
   expect(labels).toEqual({ logical: ['Last', 'First'], dom: ['Last', 'First'] });
 });
 
+test('disposing keyed children from a reorder blur releases the staged and retained views', async ({
+  page,
+}) => {
+  const result = await page.evaluate(() => {
+    const {
+      bindKeyedChildren,
+      createFrame,
+      createObservableValue,
+      createScreenGui,
+      createTextInput,
+    } = window.framekit;
+    const gui = createScreenGui();
+    const parent = createFrame();
+    const unrelated = createFrame();
+    parent.Parent = gui;
+    unrelated.Parent = parent;
+    gui.mount('#root');
+    Object.defineProperty(parent.unsafeElement, 'moveBefore', { value: undefined });
+
+    const items = createObservableValue([1, 2]);
+    const created = new Map<number, ReturnType<typeof createTextInput>>();
+    const dispose = bindKeyedChildren(parent, items, {
+      key: (item) => item,
+      create: (item) => {
+        const view = createTextInput({ Text: String(item) });
+        created.set(item, view);
+
+        return view;
+      },
+    });
+
+    const focused = created.get(1)!;
+    focused.focus();
+    focused.on('blur', dispose, { once: true });
+    items.set([2, 3, 1]);
+    items.set([4]);
+
+    const result = {
+      destroyed: [...created].map(([item, view]) => [item, view.isDestroyed()]),
+      keptUnrelated: parent.getChildren().length === 1 && unrelated.Parent === parent,
+      domMatches: parent.unsafeElement.children.length === 1 && unrelated.unsafeElement.isConnected,
+    };
+
+    gui.destroy();
+
+    return result;
+  });
+
+  expect(result).toEqual({
+    destroyed: [
+      [1, true],
+      [2, true],
+      [3, true],
+    ],
+    keptUnrelated: true,
+    domMatches: true,
+  });
+});
+
 test('preserves focus and selection updates made by callbacks during fallback moves', async ({
   page,
 }) => {
