@@ -16,6 +16,12 @@ export type VirtualListModel<Item> = Readonly<{
   offset(index: number): number;
   height(index: number): number;
   indexAt(offset: number): number;
+  visibleEntries(
+    top: number,
+    viewportHeight: number,
+    overscan: number,
+  ): readonly VirtualListEntry<Item>[];
+  pageIndex(current: number, viewportHeight: number, direction: -1 | 1): number;
   replace(items: readonly Item[]): void;
   resize(width: number): boolean;
   measure(key: Key, height: number): boolean;
@@ -37,6 +43,12 @@ export const createVirtualListModel = <Item>(
   let geometry = createRowGeometry([]);
   let width = initialWidth;
 
+  const offset = (index: number): number =>
+    measured ? geometry.offset(index) : index * estimatedHeight;
+
+  const indexAt = (position: number): number =>
+    measured ? geometry.indexAt(position) : Math.floor(position / estimatedHeight);
+
   return {
     get entries() {
       return entries;
@@ -45,11 +57,36 @@ export const createVirtualListModel = <Item>(
     measured,
     estimatedHeight,
     indexOf: (key): number | undefined => indices.get(key),
-    offset: (index): number => (measured ? geometry.offset(index) : index * estimatedHeight),
+    offset,
     height: (index): number => (measured ? geometry.height(index) : estimatedHeight),
+    indexAt,
 
-    indexAt: (offset): number =>
-      measured ? geometry.indexAt(offset) : Math.floor(offset / estimatedHeight),
+    visibleEntries: (top, viewportHeight, overscan): readonly VirtualListEntry<Item>[] => {
+      const bottom = top + Math.max(estimatedHeight, viewportHeight);
+      const start = Math.max(0, indexAt(top) - overscan);
+      const end = measured ? indexAt(bottom) + 1 : Math.ceil(bottom / estimatedHeight);
+
+      return entries.slice(start, Math.min(entries.length, end + overscan));
+    },
+
+    pageIndex: (current, viewportHeight, direction): number => {
+      const last = entries.length - 1;
+
+      if (!measured) {
+        const steps = Math.max(1, Math.floor(viewportHeight / estimatedHeight));
+
+        return direction > 0
+          ? Math.min(Math.max(0, current) + steps, last)
+          : Math.max(current - steps, 0);
+      }
+
+      const currentTop = offset(Math.max(0, current));
+      const target = indexAt(Math.max(0, currentTop + direction * viewportHeight));
+      const adjacent = Math.min(last, Math.max(0, current + direction));
+
+      // A row taller than the viewport still advances to its neighbor.
+      return direction > 0 ? Math.max(adjacent, target) : Math.min(adjacent, target);
+    },
 
     replace: (items): void => {
       const next = items.map((item, index) => ({ item, index, key: keyOf(item) }));

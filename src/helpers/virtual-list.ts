@@ -55,7 +55,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 ): VirtualListController => {
   const element = viewport.unsafeElement;
   const model = createVirtualListModel(options.key, options.itemHeight, element.clientWidth);
-  const { measured, estimatedHeight, offset: offsetAt, height: heightAt, indexAt } = model;
+  const { measured, offset: offsetAt, height: heightAt, indexAt } = model;
   const overscan = options.overscan ?? 2;
   assertNonNegativeFinite(overscan, 'Virtual list overscan');
   assertInteger(overscan, 'Virtual list overscan');
@@ -154,19 +154,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       return;
     }
 
-    const top = element.scrollTop;
-    const height = Math.max(estimatedHeight, element.clientHeight);
-    const start = Math.max(0, indexAt(top) - overscan);
-
-    const end = Math.min(
-      model.entries.length,
-      measured
-        ? indexAt(top + height) + 1 + overscan
-        : Math.ceil((top + height) / estimatedHeight) + overscan,
-    );
-
-    const next = model.entries.slice(start, end);
-    renderRows(next);
+    renderRows(model.visibleEntries(element.scrollTop, element.clientHeight, overscan));
   };
 
   const scrollToKey = (key: string | number): void => {
