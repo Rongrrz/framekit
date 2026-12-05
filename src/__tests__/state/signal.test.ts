@@ -2,15 +2,20 @@ import { createSignalEmitter } from 'framekit';
 import { describe, expect, it, vi } from 'vitest';
 
 describe('signals', () => {
-  it('owns each subscription independently, including repeated listener functions', () => {
+  it('owns repeated listener registrations independently and disposes each idempotently', () => {
     const event = createSignalEmitter<[number]>();
     const listener = vi.fn();
-    const stop = event.subscribe(listener);
-    event.subscribe(listener);
+    const stopFirst = event.subscribe(listener);
+    const stopSecond = event.subscribe(listener);
+
+    expect(Object.isFrozen(event)).toBe(true);
+
     event.emit(1);
-    stop();
-    stop();
+    stopFirst();
+    stopFirst();
     event.emit(2);
+    stopSecond();
+    event.emit(3);
 
     expect(listener.mock.calls).toEqual([[1], [1], [2]]);
   });
@@ -55,23 +60,6 @@ describe('signals', () => {
     event.emit(3);
 
     expect(received).toEqual(['first:1', 'replacement:2', 'replacement:3']);
-  });
-
-  it('subscribes with an idempotent unsubscribe function', () => {
-    const event = createSignalEmitter<[number]>();
-
-    expect(Object.isFrozen(event)).toBe(true);
-
-    const listener = vi.fn();
-    const unsubscribe = event.subscribe(listener);
-
-    event.emit(1);
-    unsubscribe();
-    unsubscribe();
-    event.emit(2);
-
-    expect(listener).toHaveBeenCalledOnce();
-    expect(listener).toHaveBeenCalledWith(1);
   });
 
   it.each(['clear', 'unsubscribe'] as const)(
