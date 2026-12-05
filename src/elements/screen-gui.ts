@@ -1,4 +1,5 @@
 import { resolveOwnerDocument, type DomOptions } from '#internal/dom/environment.js';
+import { placeElement, removeElement } from '#internal/dom/placement.js';
 import { setStyle } from '#internal/dom/styles.js';
 import { installFrameKitShadowStyles, installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { guiEventMethods } from '#internal/runtime/node/gui-events.js';
@@ -43,15 +44,27 @@ const screenGuiMethods = Object.freeze({
   },
 
   unmount(this: ScreenGui): void {
-    unmountScreenGui(this);
+    getActiveNodeState(this);
+    setMountTarget(this, undefined);
   },
 
   isMounted(this: ScreenGui): boolean {
-    return isScreenGuiMounted(this);
+    getActiveNodeState(this);
+
+    return getMountedTarget(this) !== undefined;
   },
 } satisfies typeof guiEventMethods & ScreenGuiMethods);
 
-const mountTargets = new WeakMap<ScreenGui, HTMLElement | ShadowRoot>();
+type MountTarget = HTMLElement | ShadowRoot;
+
+type MountRequest = Readonly<{ target: MountTarget | undefined }>;
+
+type MountState = {
+  target: MountTarget | undefined;
+  pending: MountRequest | undefined;
+};
+
+const mounts = new WeakMap<ScreenGui, MountState>();
 
 /** Creates an unmounted full-viewport GUI root. */
 export function createScreenGui(
@@ -102,7 +115,7 @@ export function createScreenGui(
     canHaveParent: false,
   }) as ScreenGui;
 
-  lifecycle.onDestroy(gui, () => mountTargets.delete(gui));
+  lifecycle.onDestroy(gui, () => mounts.delete(gui));
 
   return gui;
 }
@@ -114,7 +127,7 @@ function validateScreenGuiProperties(properties: Readonly<ScreenGuiProperties>):
 }
 
 /** Mounts a full-viewport ScreenGui beneath the supplied DOM owner. */
-export function mountScreenGui(gui: ScreenGui, target: string | HTMLElement | ShadowRoot): void {
+export function mountScreenGui(gui: ScreenGui, target: string | MountTarget): void {
   getActiveNodeState(gui);
 
   const element = resolveMountTarget(gui, target);
@@ -124,39 +137,65 @@ export function mountScreenGui(gui: ScreenGui, target: string | HTMLElement | Sh
   }
 
   installFrameKitShadowStyles(element);
+  setMountTarget(gui, element);
+}
 
-  if (mountTargets.get(gui) === element && gui.unsafeElement.parentNode === element) {
-    return;
+function setMountTarget(gui: ScreenGui, target: MountTarget | undefined): void {
+  const element = gui.unsafeElement;
+  let state = mounts.get(gui);
+
+  if (!state) {
+    state = { target: undefined, pending: undefined };
+    mounts.set(gui, state);
   }
 
-  element.append(gui.unsafeElement);
-  mountTargets.set(gui, element);
-}
+  const request = { target };
+  const previousRequest = state.pending;
+  state.pending = request;
+  const isCurrent = (): boolean => mounts.get(gui)?.pending === request;
 
-function unmountScreenGui(gui: ScreenGui): void {
-  getActiveNodeState(gui);
-  gui.unsafeElement.remove();
-  mountTargets.delete(gui);
-}
+  try {
+    if (!target) {
+      removeElement(element, isCurrent);
+    } else if (state.target !== target || element.parentNode !== target) {
+      placeElement(target, element, () => (isCurrent() ? null : undefined));
+    }
+  } catch (error) {
+    if (isCurrent()) {
+      state.pending = previousRequest;
+    }
 
-function isScreenGuiMounted(gui: ScreenGui): boolean {
-  getActiveNodeState(gui);
-
-  const target = mountTargets.get(gui);
-
-  if (!target || gui.unsafeElement.parentNode !== target) {
-    mountTargets.delete(gui);
-
-    return false;
+    throw error;
   }
 
-  return true;
+  if (isCurrent()) {
+    state.target = target;
+    state.pending = undefined;
+  }
 }
 
-function resolveMountTarget(
-  gui: ScreenGui,
-  target: string | HTMLElement | ShadowRoot,
-): HTMLElement | ShadowRoot {
+function getMountedTarget(gui: ScreenGui): MountTarget | undefined {
+  const state = mounts.get(gui);
+
+  if (!state) {
+    return undefined;
+  }
+
+  const parent = gui.unsafeElement.parentNode;
+
+  if (state.target === parent) {
+    return state.target;
+  }
+
+  // The fallback can refocus descendants before the placement returns.
+  if (state.pending?.target === parent) {
+    return state.pending.target;
+  }
+
+  state.target = undefined;
+}
+
+function resolveMountTarget(gui: ScreenGui, target: string | MountTarget): MountTarget {
   if (typeof target !== 'string') {
     return target;
   }

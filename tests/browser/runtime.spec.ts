@@ -499,6 +499,78 @@ for (const { nativeMove, shadow } of [
   });
 }
 
+test('remounting a ScreenGui preserves focus and selection in a shadow root', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const { createScreenGui, createTextInput } = window.framekit;
+    const shadow = document.querySelector('#root')!.attachShadow({ mode: 'open' });
+    const source = document.createElement('div');
+    const destination = document.createElement('div');
+    shadow.append(source, destination);
+    Object.defineProperty(destination, 'moveBefore', { value: undefined });
+
+    const gui = createScreenGui();
+    const field = createTextInput({ Text: 'Keep the selection' });
+    field.Parent = gui;
+    gui.mount(source);
+    field.focus();
+    field.unsafeElement.setSelectionRange(2, 8, 'backward');
+    let mountedDuringFocus = false;
+    field.on('focus', () => (mountedDuringFocus = gui.isMounted()), { once: true });
+
+    gui.mount(destination);
+
+    return {
+      mounted: gui.isMounted() && gui.unsafeElement.parentNode === destination,
+      mountedDuringFocus,
+      focused: shadow.activeElement === field.unsafeElement,
+      selection: [
+        field.unsafeElement.selectionStart,
+        field.unsafeElement.selectionEnd,
+        field.unsafeElement.selectionDirection,
+      ],
+    };
+  });
+
+  expect(result).toEqual({
+    mounted: true,
+    mountedDuringFocus: true,
+    focused: true,
+    selection: [2, 8, 'backward'],
+  });
+});
+
+for (const operation of ['remount', 'unmount'] as const) {
+  test(`keeps a newer ScreenGui mount requested by blur during ${operation}`, async ({ page }) => {
+    const result = await page.evaluate((operation) => {
+      const { createScreenGui, createTextInput } = window.framekit;
+      const source = document.body.appendChild(document.createElement('div'));
+      const destination = document.body.appendChild(document.createElement('div'));
+      const latest = document.body.appendChild(document.createElement('div'));
+      Object.defineProperty(destination, 'moveBefore', { value: undefined });
+
+      const gui = createScreenGui();
+      const field = createTextInput();
+      field.Parent = gui;
+      gui.mount(source);
+      field.focus();
+      field.on('blur', () => gui.mount(latest), { once: true });
+
+      if (operation === 'remount') {
+        gui.mount(destination);
+      } else {
+        gui.unmount();
+      }
+
+      return {
+        mounted: gui.isMounted() && gui.unsafeElement.parentNode === latest,
+        destinationEmpty: destination.childElementCount === 0,
+      };
+    }, operation);
+
+    expect(result).toEqual({ mounted: true, destinationEmpty: true });
+  });
+}
+
 test('reparents children between independent detached trees', async ({ page }) => {
   const result = await page.evaluate(() => {
     const { createFrame } = window.framekit;

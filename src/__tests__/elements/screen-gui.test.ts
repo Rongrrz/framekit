@@ -22,7 +22,8 @@ describe('screen GUIs', () => {
     const rejected = document.body.appendChild(document.createElement('aside'));
     const gui = createScreenGui();
     gui.mount(previous);
-    vi.spyOn(rejected, 'append').mockImplementation(() => {
+    Object.defineProperty(rejected, 'moveBefore', { value: undefined });
+    vi.spyOn(rejected, 'insertBefore').mockImplementation(() => {
       throw new Error('mount rejected');
     });
 

@@ -30,7 +30,7 @@ export const removeElement = (element: HTMLElement, isCurrent: () => boolean): v
 
 /** Moves an existing element without losing focus or native text selection. */
 export const placeElement = (
-  parent: HTMLElement,
+  parent: HTMLElement | ShadowRoot,
   element: HTMLElement,
   insertionPoint: InsertionPoint,
 ): void => {
@@ -40,7 +40,7 @@ export const placeElement = (
     return;
   }
 
-  if (element.parentElement === parent && element.nextElementSibling === before) {
+  if (element.parentNode === parent && element.nextElementSibling === before) {
     return;
   }
 
@@ -85,7 +85,7 @@ export const placeElement = (
 
     if (
       next !== undefined &&
-      (element.parentElement !== parent || element.nextElementSibling !== next)
+      (element.parentNode !== parent || element.nextElementSibling !== next)
     ) {
       parent.insertBefore(element, next);
     }
