@@ -33,25 +33,37 @@ export const createPanelMotion = (
       return;
     }
 
-    cancel();
-
+    const previous = active;
     const current = { controller: createRealmAbortController(target), showing };
+    const { signal } = current.controller;
     active = current;
+
+    // An abort listener can synchronously request another transition or dispose the panel.
+    previous?.controller.abort();
+
+    if (active !== current) {
+      return;
+    }
 
     const hook = showing ? options.onShow : options.onHide;
 
     const finish = (): void => {
-      if (active !== current || current.controller.signal.aborted) {
+      if (active !== current || showing) {
         return;
       }
 
-      if (!showing) {
+      active = undefined;
+
+      // Commit the hidden state before abort listeners can reopen the panel.
+      try {
         onHidden();
+      } finally {
+        current.controller.abort();
       }
     };
 
     const fail = (error: unknown): void => {
-      if (current.controller.signal.aborted || active !== current) {
+      if (active !== current) {
         return;
       }
 
@@ -66,8 +78,8 @@ export const createPanelMotion = (
       }
 
       const result = hook
-        ? hook({ content, signal: current.controller.signal })
-        : springPanel(layerElement, showing, current.controller.signal, window, springMotion);
+        ? hook({ content, signal })
+        : springPanel(layerElement, showing, signal, window, springMotion);
 
       if (!result) {
         finish();

@@ -486,6 +486,65 @@ describe('floating panel transitions', () => {
     expect(layer.Enabled).toBe(true);
   });
 
+  it('keeps an opening requested by the previous show hook’s abort callback', () => {
+    const { target, bind } = fixture();
+    const onShow = vi.fn<(context: FloatingPanelContext) => void>();
+    onShow.mockImplementationOnce(({ signal }) => {
+      signal.addEventListener(
+        'abort',
+        () => target.unsafeElement.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+        { once: true },
+      );
+    });
+    const onHide = vi.fn();
+    const { layer } = bind({ onShow, onHide });
+
+    target.unsafeElement.click();
+    target.unsafeElement.click();
+
+    expect(onShow).toHaveBeenCalledTimes(2);
+    expect(onHide).not.toHaveBeenCalled();
+    expect(layer.Enabled).toBe(true);
+    expect(target.unsafeElement.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('does not start a hide hook after the previous hook’s abort callback disposes the binding', () => {
+    const { target, bind } = fixture();
+    const onHide = vi.fn();
+    const { layer, dispose } = bind({
+      onShow: ({ signal }) => signal.addEventListener('abort', dispose, { once: true }),
+      onHide,
+    });
+
+    target.unsafeElement.click();
+    target.unsafeElement.click();
+
+    expect(layer.isDestroyed()).toBe(true);
+    expect(onHide).not.toHaveBeenCalled();
+    expect(target.unsafeElement.hasAttribute('aria-expanded')).toBe(false);
+  });
+
+  it('lets the completed hide hook’s abort callback reopen the panel', async () => {
+    const { target, bind } = fixture();
+    const hidden = deferred();
+    const { layer } = bind({
+      onShow: () => {},
+      onHide: ({ signal }) => {
+        signal.addEventListener('abort', () => target.unsafeElement.click(), { once: true });
+
+        return hidden.promise;
+      },
+    });
+
+    target.unsafeElement.click();
+    target.unsafeElement.click();
+    hidden.resolve();
+    await Promise.resolve();
+
+    expect(layer.Enabled).toBe(true);
+    expect(target.unsafeElement.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('aborts an unresolved show hook on hide and an unresolved hide hook on disposal', async () => {
     const { target, bind } = fixture();
 
