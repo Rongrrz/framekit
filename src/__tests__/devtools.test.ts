@@ -1,4 +1,4 @@
-import { createFrame, createTextButton, createTextInput, spring } from 'framekit';
+import { createFrame, createTextButton, createTextInput, spring, udim2FromOffset } from 'framekit';
 import {
   bindRuntimeInspector,
   createRuntimeInspector,
@@ -86,6 +86,23 @@ it('redacts password text in snapshots and inspector output without changing the
   expect(inspectInstance(password).properties.Text).toBe('[redacted]');
   password.destroy();
   expect(inspectInstance(password).properties.Text).toBe('[redacted]');
+});
+
+it('keeps inspector properties readable when a value contains a circular reference', () => {
+  const metadata: { self?: object } = {};
+  metadata.self = metadata;
+  const sizeValue = { ...udim2FromOffset(120, 80), metadata };
+  const root = createFrame({ Size: sizeValue });
+  const inspector = createRuntimeInspector(root);
+
+  try {
+    const element = inspector.gui.unsafeElement;
+    const size = element.querySelector('[role="group"][aria-label="Size: 120px  /  80px"]');
+    expect(size?.textContent).toContain('120px  /  80px');
+    expect(size?.querySelector('[data-debug-value]')?.getAttribute('title')).toBe('120px  /  80px');
+  } finally {
+    root.destroy();
+  }
 });
 
 it('owns the inspector lifetime without adding it to the inspected tree', () => {

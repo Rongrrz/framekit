@@ -6,7 +6,8 @@ import { createObservableValue } from '#state/value.js';
 import { color3FromHex } from '#values/color3.js';
 import { udim2, udim2FromOffset } from '#values/udim.js';
 
-import { formatValue, propertyGroup } from './model.js';
+import { propertyGroup } from './model.js';
+import { formatPropertyValue, type FormattedPropertyValue } from './property-value.js';
 import { inspectInstance } from './snapshot.js';
 import { colors, createDebugUI } from './view.js';
 import type { InspectorWorkspace } from './workspace.js';
@@ -68,9 +69,7 @@ export const bindInspectorDetails = (
   type PropertyRow = Readonly<{
     key: string;
     name: string;
-    value?: unknown;
-    heading: boolean;
-    animated: boolean;
+    property?: FormattedPropertyValue & Readonly<{ animated: boolean }>;
   }>;
 
   const properties = createObservableValue<readonly PropertyRow[]>([]);
@@ -119,15 +118,17 @@ export const bindInspectorDetails = (
 
     update: (frame, row) => {
       const view = propertyViews.get(frame)!;
-      const formatted = formatValue(row.value);
-      frame.Size = udim2(1, -4, 0, row.heading ? 38 : 30);
-      frame.unsafeElement.setAttribute('role', row.heading ? 'heading' : 'group');
+      const { property } = row;
+      const swatch = property?.swatch;
+      const heading = !property;
+      frame.Size = udim2(1, -4, 0, heading ? 38 : 30);
+      frame.unsafeElement.setAttribute('role', heading ? 'heading' : 'group');
       frame.unsafeElement.setAttribute(
         'aria-label',
-        row.heading ? row.name : `${row.name}: ${formatted.text}`,
+        property ? `${row.name}: ${property.text}` : row.name,
       );
 
-      if (row.heading) {
+      if (heading) {
         frame.unsafeElement.setAttribute('aria-level', '3');
       } else {
         frame.unsafeElement.removeAttribute('aria-level');
@@ -135,25 +136,23 @@ export const bindInspectorDetails = (
 
       view.name.setProperties({
         Text: row.name,
-        FontWeight: row.heading ? 650 : 450,
-        TextColor3: row.heading ? colors.ink : colors.muted,
-        Size: udim2(row.heading ? 1 : 0.46, -8, 1, 0),
+        FontWeight: heading ? 650 : 450,
+        TextColor3: heading ? colors.ink : colors.muted,
+        Size: udim2(heading ? 1 : 0.46, -8, 1, 0),
       });
 
       view.value.setProperties({
-        Text: `${row.animated ? '● ' : ''}${formatted.text}`,
-        Visible: !row.heading,
-        TextColor3: row.animated ? colors.accent : colors.ink,
+        Text: property?.animated ? `● ${property.text}` : (property?.text ?? ''),
+        Visible: !heading,
+        TextColor3: property?.animated ? colors.accent : colors.ink,
       });
       view.name.unsafeElement.title = row.name;
-      view.value.unsafeElement.title = row.heading
-        ? ''
-        : (JSON.stringify(row.value) ?? String(row.value));
+      view.value.unsafeElement.title = property?.title ?? '';
 
       view.swatch.setProperties({
-        Visible: !row.heading && Boolean(formatted.swatch),
-        BackgroundTransparency: formatted.swatch ? 0 : 1,
-        BackgroundColor3: formatted.swatch ? color3FromHex(formatted.swatch) : colors.paper,
+        Visible: Boolean(swatch),
+        BackgroundTransparency: swatch ? 0 : 1,
+        BackgroundColor3: swatch ? color3FromHex(swatch) : colors.paper,
       });
     },
   });
@@ -173,7 +172,9 @@ export const bindInspectorDetails = (
     const groups = new Map<string, PropertyRow[]>();
 
     for (const [name, value] of Object.entries(snapshot.properties)) {
-      if (term && !`${name} ${formatValue(value).text}`.toLowerCase().includes(term)) {
+      const formatted = formatPropertyValue(value);
+
+      if (term && !`${name} ${formatted.text}`.toLowerCase().includes(term)) {
         continue;
       }
 
@@ -182,18 +183,13 @@ export const bindInspectorDetails = (
       bucket.push({
         key: name,
         name,
-        value,
-        heading: false,
-        animated: snapshot.animatedProperties.includes(name),
+        property: { ...formatted, animated: snapshot.animatedProperties.includes(name) },
       });
       groups.set(group, bucket);
     }
 
     properties.set(
-      [...groups].flatMap(([group, entries]) => [
-        { key: `$${group}`, name: group, heading: true, animated: false },
-        ...entries,
-      ]),
+      [...groups].flatMap(([group, entries]) => [{ key: `$${group}`, name: group }, ...entries]),
     );
     propertyEmpty.Visible = groups.size === 0;
   };

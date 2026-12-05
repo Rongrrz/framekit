@@ -1,7 +1,8 @@
 import { createFrame, createTextButton, color3FromRGB, udim2, vector2 } from 'framekit';
 import { expect, it } from 'vitest';
 
-import { formatValue, projectHierarchy, propertyGroup } from '../devtools/model.js';
+import { projectHierarchy, propertyGroup } from '../devtools/model.js';
+import { formatPropertyValue } from '../devtools/property-value.js';
 
 it('reveals matching descendants with their ancestor paths without changing collapse state', () => {
   const root = createFrame({ Name: 'Project' });
@@ -31,12 +32,15 @@ it('reveals matching descendants with their ancestor paths without changing coll
 });
 
 it('formats FrameKit colors and geometry without raw object notation', () => {
-  expect(formatValue(color3FromRGB(118, 237, 173))).toEqual({ text: '#76EDAD', swatch: '#76edad' });
-  expect(formatValue(udim2(0.5, -12, 0, 32)).text).toBe('50% − 12px  /  32px');
-  expect(formatValue(vector2(1, 2)).text).toBe('1  /  2');
-  expect(formatValue(udim2(0, 89.60000000000001, 0, 10.620000000000001)).text).toBe(
+  expect(formatPropertyValue(color3FromRGB(118, 237, 173))).toMatchObject({
+    text: '#76EDAD',
+    swatch: '#76edad',
+  });
+  expect(formatPropertyValue(udim2(0.5, -12, 0, 32)).text).toBe('50% − 12px  /  32px');
+  expect(formatPropertyValue(vector2(1, 2)).text).toBe('1  /  2');
+  expect(formatPropertyValue(udim2(0, 89.60000000000001, 0, 10.620000000000001)).text).toBe(
     '89.6px  /  10.62px',
   );
-  expect(formatValue(false).text).toBe('False');
+  expect(formatPropertyValue(false).text).toBe('False');
   expect(propertyGroup('CanvasSize')).toBe('Scrolling');
 });
