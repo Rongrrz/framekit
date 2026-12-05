@@ -337,6 +337,37 @@ describe('tweens', () => {
     expect(tween.playbackState()).toBe('Cancelled');
   });
 
+  it('keeps a repeating tween playing when its traversal count exceeds the numeric range', () => {
+    const frame = trackNode(createFrame());
+    const tween = createTween(
+      frame,
+      { Duration: Number.MIN_VALUE, RepeatCount: -1, Reverses: true },
+      { Rotation: 90 },
+    );
+
+    tween.play();
+    advance(500);
+
+    expect(tween.playbackState()).toBe('Playing');
+    expect(Number.isFinite(frame.Rotation)).toBe(true);
+  });
+
+  it('finishes a large finite reverse repeat count at its total duration', () => {
+    const frame = trackNode(createFrame());
+    const tween = createTween(
+      frame,
+      { Duration: 1e-307, RepeatCount: Number.MAX_VALUE, Reverses: true },
+      { Rotation: 90 },
+    );
+
+    tween.play();
+    advance(25_000);
+    expect(tween.playbackState()).toBe('Playing');
+    advance(25_000);
+    expect(tween.playbackState()).toBe('Completed');
+    expect(frame.Rotation).toBe(0);
+  });
+
   it('interpolates numbers and structured FrameKit values', () => {
     const frame = trackNode(
       createFrame({

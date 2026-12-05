@@ -1,7 +1,6 @@
 import type { Instance, InstanceProperties } from '#internal/runtime/node/instance.js';
 import { getActiveNodeState } from '#internal/runtime/node/registry.js';
 import { getPropertiesSnapshot } from '#internal/runtime/systems/properties.js';
-import { assertNonNegativeFinite } from '#internal/validation.js';
 import {
   createSignalEmitter,
   emitSignalSafely,
@@ -18,33 +17,10 @@ import {
   interpolateAnimationValue,
   type DecomposedAnimationValue,
 } from '../runtime/value.js';
-import {
-  assertEasingDirection,
-  assertEasingStyle,
-  ease,
-  type EasingDirection,
-  type EasingStyle,
-} from './easing.js';
+import { createTweenTimeline, type TweenOptions } from './timeline.js';
 
 export type { EasingDirection, EasingStyle } from './easing.js';
-
-/** Timing and playback settings for a tween. */
-export type TweenOptions = Readonly<{
-  /** Duration of one traversal in seconds. */
-  Duration: number;
-  /** Curve used to transform progress. */
-  EasingStyle?: EasingStyle;
-  /** Portion of the easing curve to apply. */
-  EasingDirection?: EasingDirection;
-  /** Additional playthroughs, or -1 to repeat forever. */
-  RepeatCount?: number;
-  /** Whether each playthrough returns to its starting values. */
-  Reverses?: boolean;
-  /** Delay before playback begins, in seconds. */
-  Delay?: number;
-}>;
-
-type ResolvedTweenOptions = Required<TweenOptions>;
+export type { TweenOptions } from './timeline.js';
 
 /** Current lifecycle state of a tween. */
 export type TweenPlaybackState =
@@ -74,6 +50,12 @@ export type Tween = {
   readonly completed: Signal<[TweenPlaybackState]>;
 };
 
+type TweenTrack<Properties extends InstanceProperties> = Readonly<{
+  property: keyof Properties;
+  start: DecomposedAnimationValue;
+  goal: DecomposedAnimationValue;
+}>;
+
 /** Creates a controllable tween that applies interpolated property values. */
 export function createTween<Properties extends InstanceProperties>(
   node: Instance<Properties>,
@@ -82,20 +64,11 @@ export function createTween<Properties extends InstanceProperties>(
 ): Tween {
   getActiveNodeState(node);
 
-  const resolvedOptions = resolveTweenOptions(options);
+  const timeline = createTweenTimeline(options);
 
   const preparedGoal = prepareAnimationGoal(node, goal, 'tween');
   const goalKeys = preparedGoal.map(({ property }) => property);
   const initialName = getPropertiesSnapshot(node).Name;
-  const durationMs = resolvedOptions.Duration * 1000;
-  const delayMs = resolvedOptions.Delay * 1000;
-  const finalProgress = resolvedOptions.Reverses ? 0 : 1;
-  const traversalsPerIteration = resolvedOptions.Reverses ? 2 : 1;
-
-  const maximumTraversals =
-    resolvedOptions.RepeatCount === -1
-      ? Number.POSITIVE_INFINITY
-      : (resolvedOptions.RepeatCount + 1) * traversalsPerIteration;
 
   const completedEmitter = createSignalEmitter<[TweenPlaybackState]>();
   const completed = readonlySignal(completedEmitter);
@@ -103,7 +76,7 @@ export function createTween<Properties extends InstanceProperties>(
   let starting = false;
   let startedAtMs = 0;
   let elapsedBeforePauseMs = 0;
-  let startValues = new Map<keyof Properties, DecomposedAnimationValue>();
+  let tracks: readonly TweenTrack<Properties>[] = [];
   const animationPatch: Partial<Properties> = {};
 
   const runner = createAnimationRunner(node, {
@@ -142,15 +115,13 @@ export function createTween<Properties extends InstanceProperties>(
       if (playbackState !== 'Paused') {
         // Cancellation listeners may have changed the node during the handoff.
         const latest = getPropertiesSnapshot(node);
-        const starts = new Map<keyof Properties, DecomposedAnimationValue>();
+        tracks = preparedGoal.map(({ property, goal }) => {
+          const name = String(property);
+          const start = decomposeAnimationValue(latest[property], name);
+          assertCompatibleAnimationValues(start, goal, name);
 
-        for (const { property, goal } of preparedGoal) {
-          const start = decomposeAnimationValue(latest[property], String(property));
-          assertCompatibleAnimationValues(start, goal, String(property));
-          starts.set(property, start);
-        }
-
-        startValues = starts;
+          return { property, start, goal };
+        });
         elapsedBeforePauseMs = 0;
       }
 
@@ -163,9 +134,9 @@ export function createTween<Properties extends InstanceProperties>(
       starting = false;
     }
 
-    playbackState = elapsedBeforePauseMs < delayMs ? 'Delayed' : 'Playing';
+    playbackState = elapsedBeforePauseMs < timeline.delayMs ? 'Delayed' : 'Playing';
 
-    if (durationMs === 0 && delayMs === 0) {
+    if (timeline.instant) {
       complete();
 
       return;
@@ -205,10 +176,9 @@ export function createTween<Properties extends InstanceProperties>(
       return;
     }
 
-    const elapsedMs = Math.max(0, timestamp - startedAtMs);
-    elapsedBeforePauseMs = elapsedMs;
+    const progress = timeline.sample(Math.max(0, timestamp - startedAtMs));
 
-    if (elapsedMs < delayMs) {
+    if (progress === 'Delayed') {
       playbackState = 'Delayed';
 
       return;
@@ -216,25 +186,13 @@ export function createTween<Properties extends InstanceProperties>(
 
     playbackState = 'Playing';
 
-    const activeElapsedMs = elapsedMs - delayMs;
-
-    if (durationMs === 0) {
+    if (progress === 'Completed') {
       complete();
 
       return;
     }
 
-    const traversalIndex = Math.floor(activeElapsedMs / durationMs);
-
-    if (traversalIndex >= maximumTraversals) {
-      complete();
-
-      return;
-    }
-
-    const traversalProgress = (activeElapsedMs % durationMs) / durationMs;
-    const isReverseTraversal = resolvedOptions.Reverses && traversalIndex % 2 === 1;
-    applyProgressOrCancel(isReverseTraversal ? 1 - traversalProgress : traversalProgress);
+    applyProgressOrCancel(progress);
   }
 
   function applyProgressOrCancel(progress: number): void {
@@ -252,15 +210,11 @@ export function createTween<Properties extends InstanceProperties>(
       return;
     }
 
-    const easedProgress = ease(
-      progress,
-      resolvedOptions.EasingStyle,
-      resolvedOptions.EasingDirection,
-    );
+    const easedProgress = timeline.easeProgress(progress);
 
-    for (const { property, goal } of preparedGoal) {
+    for (const { property, start, goal } of tracks) {
       animationPatch[property] = interpolateAnimationValue(
-        startValues.get(property)!,
+        start,
         goal,
         easedProgress,
       ) as Properties[keyof Properties];
@@ -270,10 +224,10 @@ export function createTween<Properties extends InstanceProperties>(
   }
 
   function complete(): void {
-    const completingValues = startValues;
-    applyProgressOrCancel(finalProgress);
+    const completingTracks = tracks;
+    applyProgressOrCancel(timeline.finalProgress);
 
-    if (startValues === completingValues) {
+    if (tracks === completingTracks) {
       finish('Completed');
     }
   }
@@ -301,31 +255,4 @@ export function createTween<Properties extends InstanceProperties>(
     playbackState: () => playbackState,
     completed,
   });
-}
-
-function resolveTweenOptions(options: TweenOptions): ResolvedTweenOptions {
-  const resolved: ResolvedTweenOptions = {
-    Duration: options.Duration,
-    EasingStyle: options.EasingStyle ?? 'Quad',
-    EasingDirection: options.EasingDirection ?? 'Out',
-    RepeatCount: options.RepeatCount ?? 0,
-    Reverses: options.Reverses ?? false,
-    Delay: options.Delay ?? 0,
-  };
-
-  assertNonNegativeFinite(resolved.Duration, 'Tween duration');
-  assertNonNegativeFinite(resolved.Delay, 'Tween delay');
-
-  if (!Number.isInteger(resolved.RepeatCount) || resolved.RepeatCount < -1) {
-    throw new TypeError('Tween repeat count must be -1 or a non-negative integer.');
-  }
-
-  assertEasingStyle(resolved.EasingStyle);
-  assertEasingDirection(resolved.EasingDirection);
-
-  if (typeof resolved.Reverses !== 'boolean') {
-    throw new TypeError('Tween reverses must be a boolean.');
-  }
-
-  return resolved;
 }
