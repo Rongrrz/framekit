@@ -2,12 +2,16 @@ import { setOptionalAttribute } from '#internal/dom/attributes.js';
 import { createRealmAbortController } from '#internal/dom/environment.js';
 import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { emitNodeEvent } from '#internal/runtime/node/events.js';
-import { guiEventKeys, type ButtonEventMethods } from '#internal/runtime/node/gui-events.js';
+import {
+  buttonEventMethods,
+  guiEventKeys,
+  type ButtonEventMethods,
+} from '#internal/runtime/node/gui-events.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import * as lifecycle from '#internal/runtime/systems/lifecycle.js';
 import { assertBoolean, assertString } from '#internal/validation.js';
 
-import type { GuiObjectProperties } from './gui-object.js';
+import type { GuiObjectNodeOptions, GuiObjectProperties } from './gui-object.js';
 
 export type ButtonProperties = {
   /** Disables interaction and keyboard activation. */
@@ -18,7 +22,7 @@ export type ButtonProperties = {
   AccessibleLabel: string;
 };
 
-export const defaultButtonProperties = {
+const defaultButtonProperties = {
   Disabled: false,
   AutoButtonColor: true,
   AccessibleLabel: '',
@@ -34,7 +38,44 @@ export type ButtonElement<
     readonly unsafeElement: HTMLButtonElement;
   };
 
-export function initializeButtonElement<Properties extends GuiObjectProperties & ButtonProperties>(
+type NativeButtonOptions<Properties extends GuiObjectProperties> = Readonly<{
+  className: string;
+  ownerDocument: Document;
+  defaultProperties: Properties;
+  initialProperties: Partial<Properties & ButtonProperties>;
+}>;
+
+/** Adds one native button shell and event lifecycle to a content renderer. */
+export function createNativeButton<Properties extends GuiObjectProperties>(
+  createContentNode: (
+    options: GuiObjectNodeOptions<Properties & ButtonProperties>,
+  ) => GuiElement<Properties & ButtonProperties>,
+  {
+    className,
+    ownerDocument,
+    defaultProperties,
+    initialProperties,
+  }: NativeButtonOptions<Properties>,
+): ButtonElement<Properties & ButtonProperties> {
+  const element = ownerDocument.createElement('button');
+  const button = createContentNode({
+    className,
+    element,
+    defaultProperties: { ...defaultProperties, ...defaultButtonProperties, Name: className },
+    initialProperties,
+    renderProperties: (properties, changedProperties) =>
+      renderButtonProperties(element, properties, changedProperties),
+    methods: buttonEventMethods,
+    validateProperties: validateButtonProperties,
+    canContainGuiChildren: false,
+  }) as ButtonElement<Properties & ButtonProperties>;
+
+  initializeButtonElement(button, element);
+
+  return button;
+}
+
+function initializeButtonElement<Properties extends GuiObjectProperties & ButtonProperties>(
   node: ButtonElement<Properties>,
   element: HTMLButtonElement,
 ): void {
@@ -122,7 +163,7 @@ export function initializeButtonElement<Properties extends GuiObjectProperties &
 }
 
 /** Synchronizes properties shared by every FrameKit button. */
-export function renderButtonProperties(
+function renderButtonProperties(
   element: HTMLButtonElement,
   properties: Readonly<ButtonProperties>,
   changedProperties: ReadonlySet<PropertyKey>,
@@ -143,7 +184,7 @@ export function renderButtonProperties(
 }
 
 /** Validates properties shared by every FrameKit button. */
-export function validateButtonProperties(properties: Readonly<ButtonProperties>): void {
+function validateButtonProperties(properties: Readonly<ButtonProperties>): void {
   assertBoolean(properties.Disabled, 'Disabled');
   assertBoolean(properties.AutoButtonColor, 'AutoButtonColor');
   assertString(properties.AccessibleLabel, 'AccessibleLabel');

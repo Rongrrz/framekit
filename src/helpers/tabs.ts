@@ -1,5 +1,5 @@
-import type { ButtonElement } from '#elements/button-events.js';
 import type { GuiObject } from '#elements/gui-object.js';
+import type { ButtonElement } from '#elements/native-button.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { getTreeActiveElement } from '#internal/dom/environment.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';

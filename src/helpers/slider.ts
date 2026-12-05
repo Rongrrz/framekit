@@ -1,5 +1,5 @@
-import type { ButtonElement } from '#elements/button-events.js';
 import type { GuiObject } from '#elements/gui-object.js';
+import type { ButtonElement } from '#elements/native-button.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { createRealmAbortController } from '#internal/dom/environment.js';
 import { preserveInlineStyles } from '#internal/dom/styles.js';

@@ -1,22 +1,14 @@
 import { resolveOwnerDocument, type DomOptions } from '#internal/dom/environment.js';
-import { buttonEventMethods } from '#internal/runtime/node/gui-events.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { assertAllowedValue, assertString, assertUnitInterval } from '#internal/validation.js';
 
-import {
-  defaultButtonProperties,
-  initializeButtonElement,
-  renderButtonProperties,
-  type ButtonElement,
-  type ButtonProperties,
-  validateButtonProperties,
-} from './button-events.js';
 import {
   createDefaultGuiObjectProperties,
   createGuiObjectNode,
   type GuiObjectNodeOptions,
   type GuiObjectProperties,
 } from './gui-object.js';
+import { createNativeButton, type ButtonElement, type ButtonProperties } from './native-button.js';
 
 /** How an image is fitted within its node bounds. */
 export type ScaleType = 'Stretch' | 'Fit' | 'Crop';
@@ -88,27 +80,12 @@ export function createImageButton(
   initialProperties: Partial<ImageButtonProperties> = {},
   options: DomOptions = {},
 ): ImageButton {
-  const element = resolveOwnerDocument(options).createElement('button');
-
-  const node = createImageNode({
+  return createNativeButton<ImageLabelProperties>(createImageNode, {
     className: 'ImageButton',
-    element,
-    defaultProperties: {
-      ...createDefaultImageProperties(),
-      ...defaultButtonProperties,
-      Name: 'ImageButton',
-    },
+    ownerDocument: resolveOwnerDocument(options),
+    defaultProperties: createDefaultImageProperties(),
     initialProperties,
-    renderProperties: (properties, changedProperties) =>
-      renderButtonProperties(element, properties, changedProperties),
-    methods: buttonEventMethods,
-    validateProperties: validateButtonProperties,
-    canContainGuiChildren: false,
-  }) as ImageButton;
-
-  initializeButtonElement(node, element);
-
-  return node;
+  });
 }
 
 function createDefaultImageProperties(): ImageLabelProperties {

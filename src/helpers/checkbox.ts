@@ -1,4 +1,4 @@
-import type { ButtonElement } from '#elements/button-events.js';
+import type { ButtonElement } from '#elements/native-button.js';
 import { preserveAttributes } from '#internal/dom/attributes.js';
 import { runCleanups, withCleanupOnError } from '#internal/errors.js';
 import { assertBoolean } from '#internal/validation.js';

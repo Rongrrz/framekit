@@ -1,24 +1,16 @@
 import { resolveOwnerDocument, type DomOptions } from '#internal/dom/environment.js';
 import { setStyle } from '#internal/dom/styles.js';
-import { buttonEventMethods } from '#internal/runtime/node/gui-events.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import { getNodeProperties } from '#internal/runtime/systems/properties.js';
 import { assertAllowedValue, assertBoolean } from '#internal/validation.js';
 
-import {
-  defaultButtonProperties,
-  initializeButtonElement,
-  renderButtonProperties,
-  type ButtonElement,
-  type ButtonProperties,
-  validateButtonProperties,
-} from './button-events.js';
 import {
   createDefaultGuiObjectProperties,
   createGuiObjectNode,
   type GuiObjectNodeOptions,
   type GuiObjectProperties,
 } from './gui-object.js';
+import { createNativeButton, type ButtonElement, type ButtonProperties } from './native-button.js';
 import { initializeTextGradient } from './text/gradient.js';
 import {
   createRichTextContent,
@@ -109,27 +101,12 @@ export function createTextButton(
   initialProperties: Partial<TextButtonProperties> = {},
   options: DomOptions = {},
 ): TextButton {
-  const element = resolveOwnerDocument(options).createElement('button');
-
-  const node = createTextNode({
+  return createNativeButton<TextLabelProperties>(createTextNode, {
     className: 'TextButton',
-    element,
-    defaultProperties: {
-      ...createDefaultTextProperties(),
-      ...defaultButtonProperties,
-      Name: 'TextButton',
-    },
+    ownerDocument: resolveOwnerDocument(options),
+    defaultProperties: createDefaultTextProperties(),
     initialProperties,
-    renderProperties: (properties, changedProperties) =>
-      renderButtonProperties(element, properties, changedProperties),
-    methods: buttonEventMethods,
-    validateProperties: validateButtonProperties,
-    canContainGuiChildren: false,
-  }) as TextButton;
-
-  initializeButtonElement(node, element);
-
-  return node;
+  });
 }
 
 export function createDefaultTextProperties(): TextLabelProperties {
