@@ -86,11 +86,12 @@ export function createSpringBinding<Properties extends InstanceProperties>(
       return;
     }
 
-    const latest = getPropertiesSnapshot(node);
-    const nowMs = performance.now();
     const updates = new Map<keyof Properties, PropertySpringState>();
 
     try {
+      const latest = getPropertiesSnapshot(node);
+      const nowMs = performance.now();
+
       for (const { property, goal: target } of preparedGoal) {
         const existingSpring = springsByProperty.get(property);
 
@@ -120,6 +121,8 @@ export function createSpringBinding<Properties extends InstanceProperties>(
           options: springOptions,
         });
       }
+
+      runner.schedule();
     } catch (error) {
       runner.release(goalProperties.filter((property) => !springsByProperty.has(property)));
 
@@ -129,8 +132,6 @@ export function createSpringBinding<Properties extends InstanceProperties>(
     for (const [property, state] of updates) {
       springsByProperty.set(property, state);
     }
-
-    runner.schedule();
   }
 
   function stop(property?: AnimatableProperty<Properties>): void {

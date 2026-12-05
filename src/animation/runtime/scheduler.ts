@@ -17,13 +17,16 @@ export function scheduleAnimationTask(task: AnimationFrameTask): void {
   }
 
   // Work started during a callback begins on the next frame.
-  if (runningFrame) {
-    pendingTasks.add(task);
-  } else {
-    activeTasks.add(task);
-  }
+  const tasks = runningFrame ? pendingTasks : activeTasks;
+  tasks.add(task);
 
-  scheduleBrowserFrame();
+  try {
+    scheduleBrowserFrame();
+  } catch (error) {
+    tasks.delete(task);
+
+    throw error;
+  }
 }
 
 /** Stops a task without disturbing other animations sharing the browser frame. */

@@ -9,6 +9,7 @@ import {
   udim2FromOffset,
   vector2,
 } from 'framekit';
+import { inspectInstance } from 'framekit/devtools';
 import { describe, expect, it, vi } from 'vitest';
 
 import { setupAnimationClock } from '../support/animation-clock.js';
@@ -19,6 +20,29 @@ const { advance, settle } = setupAnimationClock();
 const trackNode = destroyNodesAfterEach();
 
 describe('spring animations', () => {
+  it('releases a spring that could not request its first frame and allows a retry', () => {
+    const frame = trackNode(createFrame());
+    const animation = spring(frame);
+    const request = requestAnimationFrame;
+    const failure = new Error('Frame scheduling failed.');
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(request).mockImplementationOnce(() => {
+        throw failure;
+      }),
+    );
+
+    expect(() => spring(frame, { Rotation: 45 })).toThrow(failure);
+    expect(animation.isAnimating()).toBe(false);
+    expect(inspectInstance(frame).animatedProperties).toEqual([]);
+
+    spring(frame, { Rotation: 90 });
+    settle();
+
+    expect(frame.Rotation).toBe(90);
+    expect(animation.isAnimating()).toBe(false);
+  });
+
   it('preserves the same motion when all physical coefficients are scaled together', () => {
     const frame = trackNode(createFrame());
     const reference = trackNode(createFrame());

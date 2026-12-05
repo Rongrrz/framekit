@@ -6,6 +6,7 @@ import {
   spring,
   udim2FromOffset,
 } from 'framekit';
+import { inspectInstance } from 'framekit/devtools';
 import { describe, expect, it, vi } from 'vitest';
 
 import { setupAnimationClock } from '../support/animation-clock.js';
@@ -16,6 +17,41 @@ const { advance } = setupAnimationClock();
 const trackNode = destroyNodesAfterEach();
 
 describe('tweens', () => {
+  it.each(['initial play', 'resume'] as const)(
+    'can retry %s after requesting a frame fails',
+    (mode) => {
+      const frame = trackNode(createFrame());
+      const tween = createTween(frame, { Duration: 1, EasingStyle: 'Linear' }, { Rotation: 90 });
+
+      if (mode === 'resume') {
+        tween.play();
+        advance(250);
+        tween.pause();
+      }
+
+      const request = requestAnimationFrame;
+      const failure = new Error('Frame scheduling failed.');
+      vi.stubGlobal(
+        'requestAnimationFrame',
+        vi.fn(request).mockImplementationOnce(() => {
+          throw failure;
+        }),
+      );
+
+      expect(() => tween.play()).toThrow(failure);
+      expect(tween.playbackState()).toBe(mode === 'resume' ? 'Paused' : 'Idle');
+      expect(inspectInstance(frame).animatedProperties).toEqual(
+        mode === 'resume' ? ['Rotation'] : [],
+      );
+
+      tween.play();
+      advance(mode === 'resume' ? 750 : 1000);
+
+      expect(frame.Rotation).toBe(90);
+      expect(tween.playbackState()).toBe('Completed');
+    },
+  );
+
   it('disposes playback without destroying the target or retaining property ownership', () => {
     const frame = trackNode(createFrame({ Rotation: 0 }));
     const tween = createTween(frame, { Duration: 1 }, { Rotation: 90 });

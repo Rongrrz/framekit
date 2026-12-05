@@ -105,6 +105,7 @@ export function createTween<Properties extends InstanceProperties>(
       return;
     }
 
+    const resuming = playbackState === 'Paused';
     starting = true;
 
     try {
@@ -112,22 +113,21 @@ export function createTween<Properties extends InstanceProperties>(
         return;
       }
 
-      if (playbackState !== 'Paused') {
-        // Cancellation listeners may have changed the node during the handoff.
-        const latest = getPropertiesSnapshot(node);
-        tracks = preparedGoal.map(({ property, goal }) => {
-          const name = String(property);
-          const start = decomposeAnimationValue(latest[property], name);
-          assertCompatibleAnimationValues(start, goal, name);
+      const nextTracks = resuming ? tracks : captureTracks();
+      const elapsed = resuming ? elapsedBeforePauseMs : 0;
+      const startTime = performance.now() - elapsed;
 
-          return { property, start, goal };
-        });
-        elapsedBeforePauseMs = 0;
+      if (!timeline.instant) {
+        runner.schedule();
       }
 
-      startedAtMs = performance.now() - elapsedBeforePauseMs;
+      tracks = nextTracks;
+      startedAtMs = startTime;
+      elapsedBeforePauseMs = elapsed;
     } catch (error) {
-      runner.release(goalKeys);
+      if (!resuming) {
+        runner.release(goalKeys);
+      }
 
       throw error;
     } finally {
@@ -138,11 +138,20 @@ export function createTween<Properties extends InstanceProperties>(
 
     if (timeline.instant) {
       complete();
-
-      return;
     }
+  }
 
-    runner.schedule();
+  function captureTracks(): readonly TweenTrack<Properties>[] {
+    // Cancellation listeners may have changed the node during the handoff.
+    const latest = getPropertiesSnapshot(node);
+
+    return preparedGoal.map(({ property, goal }) => {
+      const name = String(property);
+      const start = decomposeAnimationValue(latest[property], name);
+      assertCompatibleAnimationValues(start, goal, name);
+
+      return { property, start, goal };
+    });
   }
 
   function pause(): void {
