@@ -2,6 +2,7 @@ import {
   color3FromRGB,
   createFrame,
   createTween,
+  createUIAspectRatioConstraint,
   createUIScale,
   spring,
   udim2FromOffset,
@@ -450,6 +451,24 @@ describe('tweens', () => {
     tween.play();
     expect(() => advance(750)).not.toThrow();
     expect(frame.BackgroundTransparency).toBe(1);
+  });
+
+  it('reaches a small positive aspect ratio after constraining easing undershoot', () => {
+    const constraint = trackNode(createUIAspectRatioConstraint({ AspectRatio: 1 }));
+    const goal = 1e-20;
+    const tween = createTween(
+      constraint,
+      { Duration: 1, EasingStyle: 'Back', EasingDirection: 'Out' },
+      { AspectRatio: goal },
+    );
+
+    tween.play();
+    advance(500);
+    expect(constraint.AspectRatio).toBeGreaterThan(0);
+
+    advance(500);
+    expect(tween.playbackState()).toBe('Completed');
+    expect(constraint.AspectRatio).toBe(goal);
   });
 
   it.each([

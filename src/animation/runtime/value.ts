@@ -1,3 +1,4 @@
+import type { InstanceProperties } from '#internal/runtime/node/instance.js';
 import { color3FromRGB, type Color3 } from '#values/color3.js';
 import { udim, udim2, type UDim, type UDim2 } from '#values/udim.js';
 import { vector2, type Vector2 } from '#values/vector2.js';
@@ -8,6 +9,61 @@ export type DecomposedAnimationValue = Readonly<{
   kind: AnimationValueKind;
   components: number[];
 }>;
+
+const unitIntervalProperties = new Set<PropertyKey>([
+  'BackgroundTransparency',
+  'GroupTransparency',
+  'ImageTransparency',
+  'PlaceholderTransparency',
+  'ScrollBarImageTransparency',
+  'TextTransparency',
+  'Transparency',
+]);
+
+const nonNegativeProperties = new Set<PropertyKey>([
+  'BlurRadius',
+  'CornerRadius',
+  'Scale',
+  'ScrollBarThickness',
+  'Thickness',
+]);
+
+/** Keeps animation overshoot inside the ranges accepted by property writes. */
+export function constrainAnimationPatch<Properties extends InstanceProperties>(
+  patch: Partial<Properties>,
+  properties: readonly (keyof Properties)[],
+): Partial<Properties> {
+  let constrained: Partial<Properties> | undefined;
+
+  for (const property of properties) {
+    const value = patch[property];
+
+    if (typeof value !== 'number') {
+      continue;
+    }
+
+    const bounded = constrainNumber(property, value);
+
+    if (!Object.is(bounded, value)) {
+      constrained ??= { ...patch };
+      constrained[property] = bounded as Properties[keyof Properties];
+    }
+  }
+
+  return constrained ?? patch;
+}
+
+function constrainNumber(property: PropertyKey, value: number): number {
+  if (unitIntervalProperties.has(property)) {
+    return Math.min(1, Math.max(0, value));
+  }
+
+  if (nonNegativeProperties.has(property)) {
+    return Math.max(0, value);
+  }
+
+  return property === 'AspectRatio' && value <= 0 ? Number.EPSILON : value;
+}
 
 export function decomposeAnimationValue(
   value: unknown,

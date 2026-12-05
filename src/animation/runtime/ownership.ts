@@ -6,6 +6,8 @@ import {
 } from '#internal/runtime/systems/properties.js';
 import type { Unsubscribe } from '#state/signal.js';
 
+import { constrainAnimationPatch } from './value.js';
+
 export type AnimationOwner = {
   cancelPropertyFromConflict(property: PropertyKey): void;
   isDisposed(): boolean;
@@ -109,8 +111,7 @@ export function applyAnimationProperties<Properties extends InstanceProperties>(
   patch: Partial<Properties>,
   owner: AnimationOwner,
 ): void {
-  const constrainedPatch = constrainAnimationPatch(patch);
-  const properties = Object.keys(constrainedPatch) as (keyof Properties)[];
+  const properties = Object.keys(patch) as (keyof Properties)[];
   const propertyClaims = claimsByNode.get(node);
 
   for (const property of properties) {
@@ -119,52 +120,7 @@ export function applyAnimationProperties<Properties extends InstanceProperties>(
     }
   }
 
-  setNodeProperties(node, constrainedPatch, owner);
-}
-
-const unitIntervalProperties = new Set<PropertyKey>([
-  'BackgroundTransparency',
-  'GroupTransparency',
-  'ImageTransparency',
-  'PlaceholderTransparency',
-  'ScrollBarImageTransparency',
-  'TextTransparency',
-  'Transparency',
-]);
-
-const nonNegativeProperties = new Set<PropertyKey>([
-  'BlurRadius',
-  'CornerRadius',
-  'Scale',
-  'ScrollBarThickness',
-  'Thickness',
-]);
-
-/** Keeps easing overshoot inside property domains that ordinary writes enforce. */
-function constrainAnimationPatch<Properties extends InstanceProperties>(
-  patch: Partial<Properties>,
-): Partial<Properties> {
-  const constrained = { ...patch };
-
-  for (const property of Object.keys(constrained) as (keyof Properties)[]) {
-    const value = constrained[property];
-
-    if (typeof value !== 'number') {
-      continue;
-    }
-
-    const constrainedValue = unitIntervalProperties.has(property)
-      ? Math.min(1, Math.max(0, value))
-      : nonNegativeProperties.has(property)
-        ? Math.max(0, value)
-        : property === 'AspectRatio'
-          ? Math.max(Number.EPSILON, value)
-          : value;
-
-    constrained[property] = constrainedValue as Properties[keyof Properties];
-  }
-
-  return constrained;
+  setNodeProperties(node, constrainAnimationPatch(patch, properties), owner);
 }
 
 function createPropertyClaim<Properties extends InstanceProperties>(
