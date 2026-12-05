@@ -1,4 +1,4 @@
-import { createFrame, createImageButton, createTextButton } from 'framekit';
+import { bindDraggable, createFrame, createImageButton, createTextButton } from 'framekit';
 import { describe, expect, it, vi } from 'vitest';
 
 describe('buttons', () => {
@@ -108,6 +108,19 @@ describe('buttons', () => {
     expect(() => button.setProperties({ AccessibleLabel: 42 as never })).toThrow(/AccessibleLabel/);
   });
 
+  it('keeps drag handle styling when the button label changes', () => {
+    const target = createFrame();
+    const button = createTextButton();
+    button.Parent = target;
+    bindDraggable(target, { handle: button });
+
+    button.AccessibleLabel = 'Move panel';
+
+    expect(button.unsafeElement.getAttribute('aria-label')).toBe('Move panel');
+    expect(button.unsafeElement.style.cursor).toBe('move');
+    target.destroy();
+  });
+
   it('exposes primary and secondary button events as discoverable methods', () => {
     const button = createTextButton();
     const primaryDown = vi.fn();
@@ -159,6 +172,40 @@ describe('buttons', () => {
     button.unsafeElement.dispatchEvent(new MouseEvent('mouseup', { button: 2 }));
     button.unsafeElement.dispatchEvent(new MouseEvent('mouseup', { button: 2 }));
     expect(clicked).toHaveBeenCalledOnce();
+    button.destroy();
+  });
+
+  it('consumes the secondary press before calling release observers', () => {
+    const button = createTextButton();
+    const clicked = vi.fn();
+    let dispatchAgain = true;
+    button.onSecondaryClick(clicked);
+    button.onSecondaryButtonUp(() => {
+      if (dispatchAgain) {
+        dispatchAgain = false;
+        button.unsafeElement.dispatchEvent(new MouseEvent('mouseup', { button: 2 }));
+      }
+    });
+
+    const release = new MouseEvent('mouseup', { button: 2, clientX: 25 });
+    button.unsafeElement.dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
+    button.unsafeElement.dispatchEvent(release);
+
+    expect(clicked).toHaveBeenCalledExactlyOnceWith(release);
+    button.destroy();
+  });
+
+  it('cancels a secondary press when the button is disabled before release', () => {
+    const button = createImageButton();
+    const clicked = vi.fn();
+    button.onSecondaryClick(clicked);
+
+    button.unsafeElement.dispatchEvent(new MouseEvent('mousedown', { button: 2 }));
+    button.Disabled = true;
+    button.Disabled = false;
+    button.unsafeElement.dispatchEvent(new MouseEvent('mouseup', { button: 2 }));
+
+    expect(clicked).not.toHaveBeenCalled();
     button.destroy();
   });
 });

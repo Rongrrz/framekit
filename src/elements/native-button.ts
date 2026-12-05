@@ -1,6 +1,5 @@
 import { setOptionalAttribute } from '#internal/dom/attributes.js';
 import { createRealmAbortController } from '#internal/dom/environment.js';
-import { installFrameKitStyles } from '#internal/dom/stylesheet.js';
 import { emitNodeEvent } from '#internal/runtime/node/events.js';
 import {
   buttonEventMethods,
@@ -27,6 +26,8 @@ const defaultButtonProperties = {
   AutoButtonColor: true,
   AccessibleLabel: '',
 } satisfies ButtonProperties;
+
+const secondaryPresses = new WeakSet<HTMLButtonElement>();
 
 /** Shared instance shape for text and image buttons. */
 export type ButtonElement<
@@ -81,7 +82,6 @@ function initializeButtonElement<Properties extends GuiObjectProperties & Button
 ): void {
   const listenerController = createRealmAbortController(element);
   const listenerOptions = { signal: listenerController.signal };
-  let secondaryButtonIsDown = false;
 
   element.type = 'button';
   element.dataset.framekitButton = '';
@@ -92,9 +92,7 @@ function initializeButtonElement<Properties extends GuiObjectProperties & Button
     padding: '0',
     font: 'inherit',
     color: 'inherit',
-    cursor: element.disabled ? 'not-allowed' : 'pointer',
   });
-  installFrameKitStyles({ ownerDocument: element.ownerDocument });
 
   element.addEventListener(
     'click',
@@ -118,7 +116,7 @@ function initializeButtonElement<Properties extends GuiObjectProperties & Button
       }
 
       if (event.button === 2) {
-        secondaryButtonIsDown = true;
+        secondaryPresses.add(element);
         emitNodeEvent(node, guiEventKeys.secondaryButtonDown, event);
       }
     },
@@ -129,7 +127,7 @@ function initializeButtonElement<Properties extends GuiObjectProperties & Button
     'mouseup',
     (event) => {
       if (element.disabled) {
-        secondaryButtonIsDown = false;
+        secondaryPresses.delete(element);
 
         return;
       }
@@ -139,13 +137,12 @@ function initializeButtonElement<Properties extends GuiObjectProperties & Button
       }
 
       if (event.button === 2) {
+        const pressed = secondaryPresses.delete(element);
         emitNodeEvent(node, guiEventKeys.secondaryButtonUp, event);
 
-        if (secondaryButtonIsDown) {
+        if (pressed && !element.disabled) {
           emitNodeEvent(node, guiEventKeys.secondaryClick, event);
         }
-
-        secondaryButtonIsDown = false;
       }
     },
     listenerOptions,
@@ -154,12 +151,15 @@ function initializeButtonElement<Properties extends GuiObjectProperties & Button
   element.addEventListener(
     'mouseleave',
     () => {
-      secondaryButtonIsDown = false;
+      secondaryPresses.delete(element);
     },
     listenerOptions,
   );
 
-  lifecycle.onDestroy(node, () => listenerController.abort());
+  lifecycle.onDestroy(node, () => {
+    secondaryPresses.delete(element);
+    listenerController.abort();
+  });
 }
 
 /** Synchronizes properties shared by every FrameKit button. */
@@ -168,19 +168,22 @@ function renderButtonProperties(
   properties: Readonly<ButtonProperties>,
   changedProperties: ReadonlySet<PropertyKey>,
 ): void {
-  if (
-    !changedProperties.has('Disabled') &&
-    !changedProperties.has('AutoButtonColor') &&
-    !changedProperties.has('AccessibleLabel')
-  ) {
-    return;
+  if (changedProperties.has('AutoButtonColor')) {
+    element.toggleAttribute('data-framekit-auto-button-color', properties.AutoButtonColor);
   }
 
-  element.disabled = properties.Disabled;
-  element.style.cursor = properties.Disabled ? 'not-allowed' : 'pointer';
-  element.toggleAttribute('data-framekit-auto-button-color', properties.AutoButtonColor);
+  if (changedProperties.has('AccessibleLabel')) {
+    setOptionalAttribute(element, 'aria-label', properties.AccessibleLabel);
+  }
 
-  setOptionalAttribute(element, 'aria-label', properties.AccessibleLabel);
+  if (changedProperties.has('Disabled')) {
+    if (properties.Disabled) {
+      secondaryPresses.delete(element);
+    }
+
+    element.style.cursor = properties.Disabled ? 'not-allowed' : 'pointer';
+    element.disabled = properties.Disabled;
+  }
 }
 
 /** Validates properties shared by every FrameKit button. */
