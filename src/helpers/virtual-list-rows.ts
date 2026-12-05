@@ -1,13 +1,15 @@
 import type { GuiObject } from '#elements/gui-object.js';
 import type { ScrollingFrame } from '#elements/scrolling-frame.js';
+import { setOptionalAttribute } from '#internal/dom/attributes.js';
 import { canReferenceElementId, createScopedId } from '#internal/dom/element-id.js';
 import { getEventOrigin } from '#internal/dom/environment.js';
 import { createSignalEmitter } from '#state/signal.js';
 import type { ObservableValue } from '#state/value.js';
-import { udim2 } from '#values/udim.js';
+import { udim2, udim2FromOffset } from '#values/udim.js';
 
 import { isTextEntry } from './composite-keyboard.js';
 import { bindOwnedChildren, type KeyedChildrenOptions } from './keyed-children.js';
+import { serializeLatestUpdate } from './latest-update.js';
 import type { RowObserver } from './virtual-list-measurement.js';
 import type { VirtualListModel, VirtualListEntry } from './virtual-list-model.js';
 
@@ -42,7 +44,7 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
         }
 
         node.setProperties({
-          Position: udim2(0, 0, 0, offsetAt(entry.index)),
+          Position: udim2FromOffset(0, offsetAt(entry.index)),
           Size: measured
             ? udim2(1, 0, node.Size.Y.Scale, node.Size.Y.Offset)
             : udim2(1, 0, 0, estimatedHeight),
@@ -91,7 +93,13 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
     rowIds.clear();
   });
 
-  return (next): void => {
+  return serializeLatestUpdate((next: readonly VirtualListEntry<Item>[]): void => {
+    if (content.isDestroyed()) {
+      return;
+    }
+
+    const entries = model.entries;
+    const isCurrent = (): boolean => !content.isDestroyed() && model.entries === entries;
     const previous = visible;
 
     if (next.length !== previous.length || next.some((entry, index) => entry !== previous[index])) {
@@ -100,27 +108,48 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
       try {
         visibleChanged.emit(next);
       } catch (error) {
-        visible = previous;
+        visible = content.isDestroyed() ? [] : previous;
 
         throw error;
       }
     }
 
+    if (!isCurrent()) {
+      return;
+    }
+
     const selection = selectionValue.get();
+
+    if (!isCurrent()) {
+      return;
+    }
+
     const active = selection === undefined ? undefined : views.get(selection);
 
     for (const [key, view] of views) {
       if (measured) {
-        view.Position = udim2(0, 0, 0, offsetAt(model.indexOf(key)!));
+        const index = model.indexOf(key);
+
+        if (index !== undefined) {
+          updateRowOffset(view, offsetAt(index));
+        }
+
+        if (!isCurrent()) {
+          return;
+        }
       }
 
       view.unsafeElement.setAttribute('aria-selected', String(view === active));
     }
 
-    if (active) {
-      element.setAttribute('aria-activedescendant', active.unsafeElement.id);
-    } else {
-      element.removeAttribute('aria-activedescendant');
-    }
-  };
+    setOptionalAttribute(element, 'aria-activedescendant', active?.unsafeElement.id ?? '');
+  }, 'Multiple virtual row renders failed.');
 };
+
+function updateRowOffset(view: GuiObject, top: number): void {
+  const { X, Y } = view.Position;
+
+  if (X.Scale !== 0 || X.Offset !== 0 || Y.Scale !== 0 || Y.Offset !== top) {
+    view.Position = udim2FromOffset(0, top);
+  }
+}

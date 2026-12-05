@@ -155,6 +155,58 @@ it('restores the viewport and releases every row even when a row cleanup fails',
   viewport.destroy();
 });
 
+it('keeps the caller’s active descendant when a row update disposes the binding', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue([1]);
+  viewport.unsafeElement.setAttribute('aria-activedescendant', 'caller-option');
+
+  const list = bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => id,
+    selection: createObservableValue<string | number | undefined>(1),
+    create: (id) => createTextLabel({ Text: String(id) }),
+    update: (_row, id) => {
+      if (id === 2) {
+        list.dispose();
+      }
+    },
+  });
+
+  source.set([2]);
+
+  expect(viewport.getChildren()).toEqual([]);
+  expect(viewport.unsafeElement.getAttribute('aria-activedescendant')).toBe('caller-option');
+  viewport.destroy();
+});
+
+it('publishes a new active descendant only after its option is mounted', () => {
+  const viewport = createScrollingFrame();
+  const source = createObservableValue([1]);
+  const selection = createObservableValue<string | number | undefined>(undefined);
+  const activeDescendantDuringUpdate = vi.fn();
+
+  bindVirtualList(viewport, source, {
+    itemHeight: 32,
+    key: (id) => id,
+    selection,
+    create: (id) => createTextLabel({ Text: String(id) }),
+    update: (_row, id) => {
+      if (id === 2) {
+        selection.set(id);
+        activeDescendantDuringUpdate(viewport.unsafeElement.getAttribute('aria-activedescendant'));
+      }
+    },
+  });
+
+  source.set([2]);
+
+  const active = viewport.unsafeElement.querySelector('[aria-selected="true"]');
+  expect(activeDescendantDuringUpdate).toHaveBeenCalledExactlyOnceWith(null);
+  expect(active?.textContent).toBe('2');
+  expect(viewport.unsafeElement.getAttribute('aria-activedescendant')).toBe(active?.id);
+  viewport.destroy();
+});
+
 it('mounts a bounded window and releases views and subscriptions on disposal', () => {
   const viewport = createScrollingFrame();
   Object.defineProperty(viewport.unsafeElement, 'clientHeight', { value: 160 });
