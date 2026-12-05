@@ -178,12 +178,11 @@ export const bindInspectorHierarchy = (
 
     reveal: (node, focus): void => {
       const row = rows.get(node)?.frame;
+      row?.unsafeElement.scrollIntoView({ block: 'nearest' });
 
       if (focus) {
         row?.focus({ preventScroll: true });
       }
-
-      row?.unsafeElement.scrollIntoView({ block: 'nearest' });
     },
   };
 };

@@ -167,6 +167,24 @@ it('navigates repeated inspector visits and removes detached entries from histor
   }
 });
 
+it('lets selection focus close the inspector without continuing navigation', () => {
+  const root = createFrame({ Name: 'Root' });
+  const child = createFrame({ Name: 'Child' });
+  child.Parent = root;
+  const inspector = createRuntimeInspector(root);
+  inspector.gui.mount(document.body);
+
+  inspector.gui.on('focusin', () => inspector.gui.destroy(), { once: true });
+
+  try {
+    expect(() => inspector.select(child)).not.toThrow();
+    expect(inspector.gui.isDestroyed()).toBe(true);
+    expect(root.getChildren()).toEqual([child]);
+  } finally {
+    root.destroy();
+  }
+});
+
 it('skips destroyed visits when navigating before the next inspector refresh', () => {
   const root = createFrame({ Name: 'Root' });
   const first = createFrame({ Name: 'First' });

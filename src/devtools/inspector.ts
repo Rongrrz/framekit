@@ -2,15 +2,14 @@ import { createScreenGui, type ScreenGui } from '#elements/screen-gui.js';
 import { isTextEntry } from '#helpers/composite-keyboard.js';
 import { getEventOrigin } from '#internal/dom/environment.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
-import { udim2, udim2FromOffset } from '#values/udim.js';
 
 import { bindInspectorDetails } from './details-view.js';
 import { bindInspectorHierarchy } from './hierarchy-view.js';
 import { isInHierarchy, projectHierarchy } from './model.js';
+import { bindInspectorPanels } from './panels.js';
 import { bindInspectorPicker } from './picker.js';
 import { createSelectionHistory } from './selection-history.js';
 import { inspectionDocument } from './snapshot.js';
-import { colors } from './view.js';
 import { bindInspectorWindow } from './window.js';
 import { createInspectorWorkspace } from './workspace.js';
 
@@ -42,22 +41,11 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     header,
     pick,
     tabs,
-    divider,
-    hierarchy: {
-      panel: hierarchyPanel,
-      tab: hierarchyTab,
-      expand,
-      collapse,
-      search,
-      tree,
-      empty: treeEmpty,
-      count: treeCount,
-    },
-    details: { panel: detailPanel, tab: detailsTab, back, forward, search: propertySearch },
+    hierarchy: { expand, collapse, search, tree, empty: treeEmpty, count: treeCount },
+    details: { tab: detailsTab, back, forward, search: propertySearch },
   } = workspace;
 
   const history = createSelectionHistory(root);
-  let compactPanel: 'hierarchy' | 'details' = 'hierarchy';
 
   const collapsed = new Set(
     projectHierarchy(root, new Set(), '')
@@ -65,73 +53,8 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       .map((row) => row.node),
   );
 
-  const layout = (): void => {
-    const panelWidth = panel.Size.X.Offset;
-    const compact = panelWidth < 600;
-    tabs.Visible = compact;
-    hierarchyPanel.unsafeElement.setAttribute('role', compact ? 'tabpanel' : 'region');
-    detailPanel.unsafeElement.setAttribute('role', compact ? 'tabpanel' : 'region');
-
-    const top = compact ? 116 : 65;
-    const leftWidth = compact ? panelWidth : Math.max(224, Math.round(panelWidth * 0.42));
-    hierarchyPanel.setProperties({
-      Position: udim2FromOffset(0, top),
-      Size: udim2(0, leftWidth, 1, -top - 38),
-      Visible: !compact || compactPanel === 'hierarchy',
-    });
-
-    detailPanel.setProperties({
-      Position: udim2FromOffset(compact ? 0 : leftWidth + 1, top),
-      Size: udim2(1, compact ? 0 : -leftWidth - 1, 1, -top - 38),
-      Visible: !compact || compactPanel === 'details',
-    });
-
-    divider.setProperties({
-      Position: udim2FromOffset(leftWidth, top),
-      Size: udim2(0, 1, 1, -top - 38),
-      Visible: !compact,
-    });
-
-    for (const [tab, name] of [
-      [hierarchyTab, 'hierarchy'],
-      [detailsTab, 'details'],
-    ] as const) {
-      tab.unsafeElement.setAttribute('role', 'tab');
-      tab.unsafeElement.setAttribute('aria-selected', String(compactPanel === name));
-      tab.unsafeElement.tabIndex = compactPanel === name ? 0 : -1;
-      tab.BackgroundColor3 = compactPanel === name ? colors.selected : colors.canvas;
-    }
-  };
-
-  hierarchyTab.onClick(() => {
-    compactPanel = 'hierarchy';
-    layout();
-  });
-
-  detailsTab.onClick(() => {
-    compactPanel = 'details';
-    layout();
-  });
-
-  tabs.on('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-      return;
-    }
-
-    event.preventDefault();
-    compactPanel =
-      event.key === 'Home'
-        ? 'hierarchy'
-        : event.key === 'End'
-          ? 'details'
-          : compactPanel === 'hierarchy'
-            ? 'details'
-            : 'hierarchy';
-    layout();
-    (compactPanel === 'hierarchy' ? hierarchyTab : detailsTab).focus();
-  });
-
-  const updateWindow = bindInspectorWindow(panel, header, layout);
+  const panels = bindInspectorPanels(workspace);
+  const updateWindow = bindInspectorWindow(panel, header, panels.layout);
 
   const selectFromView = (node: Instance): void => {
     if (!trySelect(node)) {
@@ -166,7 +89,8 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       return;
     }
 
-    const { rows, live } = projectHierarchy(root, collapsed, search.Text);
+    const query = search.Text;
+    const { rows, live } = projectHierarchy(root, collapsed, query);
 
     for (const node of collapsed) {
       if (!live.has(node)) {
@@ -177,10 +101,15 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
     history.retain((node) => live.has(node));
 
     const selected = history.selected;
-    hierarchyView.render(rows, selected, collapsed, search.Text);
+    hierarchyView.render(rows, selected, collapsed, query);
+
+    if (gui.isDestroyed() || history.selected !== selected) {
+      return;
+    }
+
     treeEmpty.Visible = rows.length === 0;
     treeCount.Text = `${rows.length} shown · ${live.size} instances`;
-    expand.Disabled = collapse.Disabled = Boolean(search.Text.trim());
+    expand.Disabled = collapse.Disabled = Boolean(query.trim());
     back.Disabled = !history.canGoBack;
     forward.Disabled = !history.canGoForward;
 
@@ -201,13 +130,18 @@ export const createRuntimeInspector = (root: Instance): RuntimeInspector => {
       search.Text = '';
     }
 
-    compactPanel = 'details';
-    layout();
+    panels.showDetails();
     refresh();
-    hierarchyView.reveal(history.selected, !tabs.Visible);
+
+    if (gui.isDestroyed() || history.selected !== selected) {
+      return;
+    }
 
     if (tabs.Visible) {
+      hierarchyView.reveal(selected, false);
       detailsTab.focus();
+    } else {
+      hierarchyView.reveal(selected, true);
     }
   };
 
