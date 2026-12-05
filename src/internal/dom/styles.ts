@@ -113,7 +113,12 @@ export function setStyle(element: HTMLElement, property: string, value: string):
 
 /** Removes one base style and reveals the next owned layer or original inline value. */
 export function removeStyle(element: HTMLElement, property: string): void {
-  const state = getStyleState(element);
+  const state = stylesByElement.get(element);
+
+  if (!state) {
+    return;
+  }
+
   clearStyleValue(state.base, property);
   renderResolvedProperty(element, state, property);
 }
@@ -122,36 +127,29 @@ export function removeStyle(element: HTMLElement, property: string): void {
 export function setStyleLayer(element: HTMLElement, layer: StyleLayer, styles: StyleValues): void {
   const state = getStyleState(element);
   const previousStyles = state[layer];
-  const properties = Object.keys(styles);
-  let nextStyles = emptyStyles;
+  const affected = Object.keys(previousStyles);
+  let nextStyles: Record<string, string> | undefined;
 
-  if (properties.length > 0) {
-    const definedStyles = Object.create(null) as Record<string, string>;
+  for (const property of Object.keys(styles)) {
+    const value = styles[property];
 
-    for (const property of properties) {
-      const value = styles[property];
-
-      if (value === undefined) {
-        continue;
-      }
-
-      captureFallback(element, state, property);
-      definedStyles[property] = value;
+    if (value === undefined) {
+      continue;
     }
 
-    nextStyles = definedStyles;
-  }
+    captureFallback(element, state, property);
+    nextStyles ??= Object.create(null) as Record<string, string>;
+    nextStyles[property] = value;
 
-  state[layer] = nextStyles;
-
-  for (const property of Object.keys(previousStyles)) {
-    renderResolvedProperty(element, state, property);
-  }
-
-  for (const property of properties) {
     if (!Object.hasOwn(previousStyles, property)) {
-      renderResolvedProperty(element, state, property);
+      affected.push(property);
     }
+  }
+
+  state[layer] = nextStyles ?? emptyStyles;
+
+  for (const property of affected) {
+    renderResolvedProperty(element, state, property);
   }
 }
 
@@ -207,7 +205,7 @@ function renderResolvedProperty(
       return;
     }
 
-    if (state.rendered[property] === undefined && !element.style.getPropertyValue(property)) {
+    if (state.rendered[property] === undefined) {
       return;
     }
 

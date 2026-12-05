@@ -135,6 +135,32 @@ it('keeps hidden base content hidden even when a layout supplies a display mode'
   expect(element.style.display).toBe('');
 });
 
+it('only releases an undefined declaration when its layer owned the property', () => {
+  const element = document.createElement('div');
+  element.style.setProperty('gap', '7px', 'important');
+
+  setStyleLayer(element, 'layout', { gap: undefined });
+  expect(element.style.gap).toBe('7px');
+  expect(element.style.getPropertyPriority('gap')).toBe('important');
+
+  setStyleLayer(element, 'layout', { gap: '12px' });
+  expect(element.style.gap).toBe('12px');
+  setStyleLayer(element, 'layout', { gap: undefined });
+  expect(element.style.gap).toBe('7px');
+  expect(element.style.getPropertyPriority('gap')).toBe('important');
+});
+
+it('leaves caller styles in place when removing an unowned base declaration', () => {
+  const element = document.createElement('div');
+  setStyle(element, 'height', '15px');
+  element.style.setProperty('width', '10px', 'important');
+
+  removeStyle(element, 'width');
+
+  expect(element.style.width).toBe('10px');
+  expect(element.style.getPropertyPriority('width')).toBe('important');
+});
+
 it('releases the last derived value after its base owner is removed', () => {
   const element = document.createElement('div');
   setStyle(element, 'width', '10px');
