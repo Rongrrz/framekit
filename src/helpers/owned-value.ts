@@ -31,10 +31,10 @@ const subscribeWhileOwned = <T>(
     throw new Error('Observable value subscription owner has been destroyed.');
   }
 
-  let disposed = false;
-  let unsubscribe: Unsubscribe | undefined;
+  // Undefined while connecting, null once disposed, and a cleanup function while active.
+  let unsubscribe: Unsubscribe | null | undefined;
 
-  const isActive = (): boolean => !disposed && !owner.isDestroyed();
+  const isActive = (): boolean => typeof unsubscribe === 'function' && !owner.isDestroyed();
 
   const deliver = (next: T): void => {
     // The source may already have queued this callback in its current emission.
@@ -50,15 +50,13 @@ const subscribeWhileOwned = <T>(
   };
 
   const dispose = (): void => {
-    if (disposed) {
+    if (unsubscribe === null) {
       return;
     }
 
-    disposed = true;
-    unregisterDestroy();
-
     const stop = unsubscribe;
-    unsubscribe = undefined;
+    unsubscribe = null;
+    unregisterDestroy();
     stop?.();
   };
 
@@ -68,10 +66,11 @@ const subscribeWhileOwned = <T>(
     () => {
       const stop = value.onChange(delivery === 'current' ? deliverCurrent : deliver);
 
-      if (disposed) {
+      if (unsubscribe === null) {
         // A custom source can destroy the owner before returning its unsubscribe function.
         stop();
       } else {
+        // Changes during connection are reflected in the initial read once cleanup is available.
         unsubscribe = stop;
         deliverCurrent();
       }

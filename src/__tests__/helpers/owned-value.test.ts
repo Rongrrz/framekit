@@ -58,7 +58,7 @@ describe('owned value subscriptions', () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  it('does not subscribe when the immediate listener destroys its owner', () => {
+  it('stops delivery when the immediate listener destroys its owner', () => {
     const owner = createFrame();
     const value = createObservableValue(1);
     const listener = vi.fn(() => owner.destroy());
@@ -99,6 +99,31 @@ describe('owned value subscriptions', () => {
     value.set(2);
 
     expect(listener).not.toHaveBeenCalled();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  it('can release a source that publishes a change during subscription when initial delivery fails', () => {
+    const owner = createFrame();
+    const failure = new Error('initial delivery failed');
+    let current = 1;
+    const unsubscribe = vi.fn();
+    const source = {
+      get: () => current,
+      onChange: (receive: (next: number) => void) => {
+        current = 2;
+        receive(current);
+
+        return unsubscribe;
+      },
+    };
+    const listener = vi.fn(() => {
+      throw failure;
+    });
+
+    expect(() => watchOwnedValue(owner, source, listener)).toThrow(failure);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(2);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    owner.destroy();
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 });
