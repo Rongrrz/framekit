@@ -203,32 +203,6 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     }
   };
 
-  const findSurvivingKey = (
-    previous: readonly VirtualListEntry<Item>[],
-    index: number,
-  ): string | number | undefined => {
-    const start = Math.max(0, Math.min(index, previous.length));
-
-    // Prefer a surviving row at or after the old position, then look back.
-    for (let next = start; next < previous.length; next += 1) {
-      const { key } = previous[next]!;
-
-      if (model.indexOf(key) !== undefined) {
-        return key;
-      }
-    }
-
-    for (let next = start - 1; next >= 0; next -= 1) {
-      const { key } = previous[next]!;
-
-      if (model.indexOf(key) !== undefined) {
-        return key;
-      }
-    }
-
-    return undefined;
-  };
-
   const reconcile = (items: readonly Item[]): void => {
     if (disposed) {
       return;
@@ -249,17 +223,11 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 
     pendingScroll = undefined;
 
-    const anchor = findSurvivingKey(previous, oldIndex);
-    const nextSelection =
-      selection === undefined ? undefined : findSurvivingKey(previous, selectedIndex);
+    const anchorIndex = model.findSurvivingIndex(previous, oldIndex) ?? 0;
+
     if (!setCanvasSize()) {
       return;
     }
-
-    const anchorIndex =
-      anchor === undefined
-        ? 0
-        : (model.indexOf(anchor) ?? Math.min(oldIndex, model.entries.length - 1));
 
     restoreAnchor(anchorIndex, offset);
 
@@ -269,8 +237,11 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       Object.is(selectionValue.get(), selection) &&
       model.indexOf(selection) === undefined
     ) {
-      const fallback = model.entries[Math.min(selectedIndex, model.entries.length - 1)];
-      selectionValue.set(nextSelection ?? fallback?.key);
+      const nextIndex =
+        model.findSurvivingIndex(previous, selectedIndex) ??
+        Math.min(selectedIndex, model.entries.length - 1);
+
+      selectionValue.set(model.entries[nextIndex]?.key);
     }
 
     render();

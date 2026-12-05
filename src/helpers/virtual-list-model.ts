@@ -22,6 +22,10 @@ export type VirtualListModel<Item> = Readonly<{
     overscan: number,
   ): readonly VirtualListEntry<Item>[];
   pageIndex(current: number, viewportHeight: number, direction: -1 | 1): number;
+  findSurvivingIndex(
+    previous: readonly VirtualListEntry<Item>[],
+    preferredIndex: number,
+  ): number | undefined;
   replace(items: readonly Item[]): void;
   resize(width: number): boolean;
   measure(key: Key, height: number): boolean;
@@ -86,6 +90,29 @@ export const createVirtualListModel = <Item>(
 
       // A row taller than the viewport still advances to its neighbor.
       return direction > 0 ? Math.max(adjacent, target) : Math.min(adjacent, target);
+    },
+
+    findSurvivingIndex: (previous, preferredIndex): number | undefined => {
+      const start = Math.max(0, Math.min(preferredIndex, previous.length));
+
+      // Prefer a surviving row at or after the old position, then look back.
+      for (let index = start; index < previous.length; index += 1) {
+        const current = indices.get(previous[index]!.key);
+
+        if (current !== undefined) {
+          return current;
+        }
+      }
+
+      for (let index = start - 1; index >= 0; index -= 1) {
+        const current = indices.get(previous[index]!.key);
+
+        if (current !== undefined) {
+          return current;
+        }
+      }
+
+      return undefined;
     },
 
     replace: (items): void => {
