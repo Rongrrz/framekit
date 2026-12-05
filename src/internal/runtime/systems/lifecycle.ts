@@ -2,7 +2,12 @@ import { throwCollectedErrors } from '#internal/errors.js';
 
 import type { GuiElement } from '../node/gui-node.js';
 import type { Instance } from '../node/instance.js';
-import { getActiveNodeState, getChildren, getNodeState } from '../node/registry.js';
+import {
+  getActiveNodeState,
+  getChildren,
+  getNodeState,
+  markNodeDestroyed,
+} from '../node/registry.js';
 import { unlinkNodeFromParent } from './hierarchy/links.js';
 import { releaseLayout } from './layout-rendering.js';
 import * as rendering from './rendering.js';
@@ -25,7 +30,7 @@ export function destroy(node: Instance): void {
   while (pending.length > 0) {
     const current = pending.pop()!;
     const currentState = getNodeState(current);
-    currentState.destroyed = true;
+    markNodeDestroyed(current, currentState);
     currentState.parent = undefined;
     subtree.push(current);
 

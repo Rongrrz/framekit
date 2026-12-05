@@ -40,6 +40,7 @@ export type GuiNodeState<Properties extends InstanceProperties = InstancePropert
 
 // Handles expose the API; this registry owns their mutable properties, hierarchy, and resources.
 const states = new WeakMap<Instance, NodeState>();
+const guiNodesByElement = new WeakMap<EventTarget, GuiElement>();
 
 export function createBaseState<Properties extends InstanceProperties>(
   className: string,
@@ -65,6 +66,25 @@ export function registerNode<Properties extends InstanceProperties>(
   state: NodeState<Properties>,
 ): void {
   states.set(node, state as NodeState);
+}
+
+/** Maps a successfully created GUI element back to its runtime handle. */
+export function registerGuiElement(node: GuiElement): void {
+  guiNodesByElement.set(node.unsafeElement, node);
+}
+
+/** Looks up a live GUI handle in a native event path, including across DOM realms. */
+export function findGuiNodeForTarget(target: EventTarget): GuiElement | undefined {
+  return guiNodesByElement.get(target);
+}
+
+/** Closes a node to future operations before its cleanup callbacks run. */
+export function markNodeDestroyed(node: Instance, state: NodeState): void {
+  state.destroyed = true;
+
+  if (state.kind === 'gui') {
+    guiNodesByElement.delete((node as GuiElement).unsafeElement);
+  }
 }
 
 /** Returns the private state behind a public node handle. */

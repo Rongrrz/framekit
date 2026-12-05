@@ -157,6 +157,54 @@ test('picks the specific control inside an open shadow root without activating i
   await expect(button).toHaveText('Inspect me');
 });
 
+test('picking follows live ownership when a control moves into the inspected subtree', async ({
+  page,
+}) => {
+  await openFrameKit(page);
+  await page.evaluate(() => {
+    const { createFrame, createScreenGui, createTextButton } = window.framekit;
+    const app = createScreenGui();
+    const inspected = createFrame();
+    const outside = createFrame();
+    inspected.Parent = app;
+    outside.Parent = app;
+
+    const button = createTextButton({ Name: 'Moving action', Text: '0 activations' });
+    button.unsafeElement.id = 'moving-action';
+    button.Parent = outside;
+    let activations = 0;
+    button.onClick(() => {
+      activations += 1;
+      button.Text = `${activations} activations`;
+      button.Parent = inspected;
+    });
+
+    app.mount('#root');
+    window.framekitDevtools.createRuntimeInspector(inspected).gui.mount(document.body);
+  });
+
+  const inspector = inspectorFor(page);
+  const pick = inspector.getByRole('button', { name: 'Pick an element' });
+  await pick.click();
+
+  const firstClickKeptPicking = await page.evaluate(() => {
+    const button = document.querySelector<HTMLButtonElement>('#moving-action')!;
+    button.click();
+    const pick = document.querySelector('[aria-label="Pick an element"]')!;
+    const stillPicking = pick.getAttribute('aria-pressed') === 'true';
+    button.click();
+
+    return stillPicking;
+  });
+
+  expect(firstClickKeptPicking).toBe(true);
+  await expect(pick).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#moving-action')).toHaveText('1 activations');
+  await expect(
+    inspector.getByRole('treeitem', { name: 'Moving action (TextButton)' }),
+  ).toHaveAttribute('aria-selected', 'true');
+});
+
 test('resizes with keyboard and pointer, and uses navigable tabs on a compact screen', async ({
   page,
 }, info) => {

@@ -1,9 +1,12 @@
 import type { ScreenGui } from '#elements/screen-gui.js';
+import { createRealmAbortController } from '#internal/dom/environment.js';
+import { withCleanupOnError } from '#internal/errors.js';
 import type { GuiElement } from '#internal/runtime/node/gui-node.js';
 import type { Instance } from '#internal/runtime/node/instance.js';
-import { isGuiNode } from '#internal/runtime/node/registry.js';
+import { findGuiNodeForTarget } from '#internal/runtime/node/registry.js';
 import { udim2FromOffset } from '#values/udim.js';
 
+import { isInHierarchy } from './model.js';
 import { colors } from './view.js';
 import type { InspectorWorkspace } from './workspace.js';
 
@@ -16,29 +19,37 @@ export const bindInspectorPicker = (
 ): (() => boolean) => {
   const { pick, footer, highlight, highlightLabel } = workspace;
   const document = gui.unsafeElement.ownerDocument;
-  let picking = false;
+  let listeners: AbortController | undefined;
 
-  const stopPicking = (): void => {
-    picking = false;
-    pick.BackgroundColor3 = colors.canvas;
-    pick.unsafeElement.setAttribute('aria-pressed', 'false');
-    highlight.Visible = false;
-    footer.Text = '● Live · Read only    Drag title · Resize edges';
+  const releaseListeners = (): void => {
+    const active = listeners;
+    listeners = undefined;
+    active?.abort();
   };
 
-  pick.unsafeElement.setAttribute('aria-pressed', 'false');
-  pick.onClick(() => {
-    if (picking) {
-      stopPicking();
+  const renderPickingState = (active: boolean): void => {
+    pick.BackgroundColor3 = active ? colors.selected : colors.canvas;
+    pick.unsafeElement.setAttribute('aria-pressed', String(active));
 
-      return;
+    if (!active) {
+      highlight.Visible = false;
     }
 
-    picking = true;
-    pick.BackgroundColor3 = colors.selected;
-    pick.unsafeElement.setAttribute('aria-pressed', 'true');
-    footer.Text = 'Click an element in your app to inspect it · Esc cancels';
-  });
+    footer.Text = active
+      ? 'Click an element in your app to inspect it · Esc cancels'
+      : '● Live · Read only    Drag title · Resize edges';
+  };
+
+  const stopPicking = (): boolean => {
+    if (!listeners) {
+      return false;
+    }
+
+    releaseListeners();
+    renderPickingState(false);
+
+    return true;
+  };
 
   const pickTarget = (event: Event): GuiElement | undefined => {
     const path = event.composedPath();
@@ -47,35 +58,16 @@ export const bindInspectorPicker = (
       return;
     }
 
-    const positions = new Map(path.map((target, index) => [target, index] as const));
-    let closest: GuiElement | undefined;
-    let closestIndex = path.length;
+    for (const target of path) {
+      const node = findGuiNodeForTarget(target);
 
-    for (const node of [root, ...root.getDescendants()]) {
-      if (!isGuiNode(node)) {
-        continue;
-      }
-
-      const index = positions.get(node.unsafeElement);
-
-      if (index === 0) {
+      if (node && isInHierarchy(root, node)) {
         return node;
       }
-
-      if (index !== undefined && index < closestIndex) {
-        closest = node;
-        closestIndex = index;
-      }
     }
-
-    return closest;
   };
 
   const movePicker = (event: PointerEvent): void => {
-    if (!picking) {
-      return;
-    }
-
     const node = pickTarget(event);
 
     if (!node) {
@@ -95,17 +87,13 @@ export const bindInspectorPicker = (
   };
 
   const blockPickerPointer = (event: PointerEvent): void => {
-    if (picking && pickTarget(event)) {
+    if (pickTarget(event)) {
       event.preventDefault();
       event.stopPropagation();
     }
   };
 
   const clickPicker = (event: MouseEvent): void => {
-    if (!picking) {
-      return;
-    }
-
     const node = pickTarget(event);
 
     if (!node) {
@@ -118,24 +106,29 @@ export const bindInspectorPicker = (
     select(node);
   };
 
-  document.addEventListener('pointerdown', blockPickerPointer, true);
-  document.addEventListener('pointerup', blockPickerPointer, true);
-  document.addEventListener('pointermove', movePicker, true);
-  document.addEventListener('click', clickPicker, true);
-  gui.onDestroy(() => {
-    document.removeEventListener('pointerdown', blockPickerPointer, true);
-    document.removeEventListener('pointerup', blockPickerPointer, true);
-    document.removeEventListener('pointermove', movePicker, true);
-    document.removeEventListener('click', clickPicker, true);
-  });
-
-  return (): boolean => {
-    if (!picking) {
-      return false;
+  pick.unsafeElement.setAttribute('aria-pressed', 'false');
+  pick.onClick(() => {
+    if (stopPicking()) {
+      return;
     }
 
-    stopPicking();
+    const active = createRealmAbortController(gui.unsafeElement);
+    listeners = active;
+    const options = { capture: true, signal: active.signal };
 
-    return true;
-  };
+    withCleanupOnError(
+      () => {
+        document.addEventListener('pointerdown', blockPickerPointer, options);
+        document.addEventListener('pointerup', blockPickerPointer, options);
+        document.addEventListener('pointermove', movePicker, options);
+        document.addEventListener('click', clickPicker, options);
+        renderPickingState(true);
+      },
+      releaseListeners,
+      'Inspector picking setup and cleanup failed.',
+    );
+  });
+  gui.onDestroy(releaseListeners);
+
+  return stopPicking;
 };

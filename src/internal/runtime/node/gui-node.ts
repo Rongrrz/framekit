@@ -13,6 +13,7 @@ import { nativeGuiMethods, type NativeGuiMethods } from './native-events.js';
 import {
   createBaseState,
   getActiveNodeState,
+  registerGuiElement,
   registerNode,
   type GuiCapabilities,
   type PropertyValidator,
@@ -88,6 +89,7 @@ export function createGuiNode<Properties extends InstanceProperties>({
     modifiers: new Map(),
   });
   rendering.renderNode(node, propertyNames);
+  registerGuiElement(node);
 
   return node;
 }
