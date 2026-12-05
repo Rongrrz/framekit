@@ -193,6 +193,44 @@ it('mounts a bounded window and releases views and subscriptions on disposal', (
   viewport.destroy();
 });
 
+it('keeps rendering and input bound to the original selection source', () => {
+  const viewport = createScrollingFrame();
+  const selection = createObservableValue<string | number | undefined>(1);
+  const options = {
+    itemHeight: 32,
+    key: (id: number) => id,
+    selection,
+    create: (id: number) => createTextLabel({ Text: String(id) }),
+  };
+  bindVirtualList(viewport, createObservableValue([1, 2]), options);
+
+  options.selection = createObservableValue<string | number | undefined>(1);
+  const rows = viewport.unsafeElement.querySelectorAll<HTMLElement>('[role="option"]');
+  const second = rows[1]!;
+  second.click();
+
+  expect(selection.get()).toBe(2);
+  expect(options.selection.get()).toBe(1);
+  expect(second.getAttribute('aria-selected')).toBe('true');
+  expect(viewport.unsafeElement.getAttribute('aria-activedescendant')).toBe(second.id);
+  viewport.destroy();
+});
+
+it('marks the active option selected when the key is NaN', () => {
+  const viewport = createScrollingFrame();
+  bindVirtualList(viewport, createObservableValue([NaN, 2]), {
+    itemHeight: 32,
+    key: (id) => id,
+    selection: createObservableValue<string | number | undefined>(NaN),
+    create: () => createTextLabel(),
+  });
+
+  const option = viewport.unsafeElement.querySelector<HTMLElement>('[role="option"]')!;
+  expect(viewport.unsafeElement.getAttribute('aria-activedescendant')).toBe(option.id);
+  expect(option.getAttribute('aria-selected')).toBe('true');
+  viewport.destroy();
+});
+
 it('keeps the active descendant ID unique when the host already uses a generated name', () => {
   const viewport = createScrollingFrame();
   const source = createObservableValue<readonly number[]>([1]);

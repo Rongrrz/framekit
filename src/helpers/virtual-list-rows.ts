@@ -16,9 +16,9 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
   viewport: ScrollingFrame,
   content: GuiObject,
   model: VirtualListModel<Item>,
-  options: Pick<KeyedChildrenOptions<Item, Node>, 'create' | 'update'> &
-    Readonly<{ selection: ObservableValue<string | number | undefined> }>,
+  options: Pick<KeyedChildrenOptions<Item, Node>, 'create' | 'update'>,
   observation: RowObserver,
+  selectionValue: ObservableValue<string | number | undefined>,
 ): ((next: readonly VirtualListEntry<Item>[]) => void) => {
   const element = viewport.unsafeElement;
   const { measured, estimatedHeight, offset: offsetAt } = model;
@@ -67,7 +67,7 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
           return;
         }
 
-        options.selection.set(entry.key);
+        selectionValue.set(entry.key);
 
         if (!content.isDestroyed()) {
           viewport.focus({ preventScroll: true });
@@ -106,17 +106,16 @@ export const bindVirtualRows = <Item, Node extends GuiObject>(
       }
     }
 
-    const selection = options.selection.get();
+    const selection = selectionValue.get();
+    const active = selection === undefined ? undefined : views.get(selection);
 
     for (const [key, view] of views) {
       if (measured) {
         view.Position = udim2(0, 0, 0, offsetAt(model.indexOf(key)!));
       }
 
-      view.unsafeElement.setAttribute('aria-selected', String(key === selection));
+      view.unsafeElement.setAttribute('aria-selected', String(view === active));
     }
-
-    const active = selection === undefined ? undefined : views.get(selection);
 
     if (active) {
       element.setAttribute('aria-activedescendant', active.unsafeElement.id);

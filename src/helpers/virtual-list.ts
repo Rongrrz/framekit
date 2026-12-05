@@ -54,6 +54,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
   options: VirtualListOptions<Item, Node>,
 ): VirtualListController => {
   const element = viewport.unsafeElement;
+  const selectionValue = options.selection;
   const model = createVirtualListModel(options.key, options.itemHeight, element.clientWidth);
   const { measured, offset: offsetAt, height: heightAt, indexAt } = model;
   const overscan = options.overscan ?? 2;
@@ -235,7 +236,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
 
     const previous = model.entries;
     const { index: oldIndex, offset } = readAnchor();
-    const selection = options.selection.get();
+    const selection = selectionValue.get();
 
     const selectedIndex =
       selection === undefined ? oldIndex : (model.indexOf(selection) ?? oldIndex);
@@ -265,11 +266,11 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
     if (
       !disposed &&
       selection !== undefined &&
-      Object.is(options.selection.get(), selection) &&
+      Object.is(selectionValue.get(), selection) &&
       model.indexOf(selection) === undefined
     ) {
       const fallback = model.entries[Math.min(selectedIndex, model.entries.length - 1)];
-      options.selection.set(nextSelection ?? fallback?.key);
+      selectionValue.set(nextSelection ?? fallback?.key);
     }
 
     render();
@@ -355,11 +356,14 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       }
 
       observation = observer;
-      renderRows = bindVirtualRows(viewport, content, model, options, observer);
+      renderRows = bindVirtualRows(viewport, content, model, options, observer, selectionValue);
       subscribe(() => watchCurrentValue(viewport, source, updateSource));
       subscribe(() =>
-        watchCurrentValue(viewport, options.selection, (selected) => {
-          if (pendingScroll && pendingScroll.key !== selected) {
+        watchCurrentValue(viewport, selectionValue, (selected) => {
+          if (
+            pendingScroll &&
+            (selected === undefined || model.indexOf(selected) !== model.indexOf(pendingScroll.key))
+          ) {
             pendingScroll = undefined;
           }
 
@@ -368,7 +372,7 @@ export const bindVirtualList = <Item, Node extends GuiObject>(
       );
       subscribe(() => viewport.onPropertyChanged('CanvasPosition', render));
       subscribe(() => viewport.on('scroll', render));
-      subscribe(() => bindVirtualListKeyboard(viewport, options.selection, model, scrollToKey));
+      subscribe(() => bindVirtualListKeyboard(viewport, selectionValue, model, scrollToKey));
     },
     dispose,
     'Virtual list setup and cleanup failed.',
